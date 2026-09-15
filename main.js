@@ -34,13 +34,40 @@ if (!currentSettings.enableGpu) {
     app.disableHardwareAcceleration();
 }
 
-// --- VARIABILI GLOBALI ---
 let backendProcess = null;
 let isBackendRunning = false; 
 let isQuitting = false;       
 
 // Linux/Electron config
 app.commandLine.appendSwitch('disable-dev-shm-usage');
+
+// -----------------------------------------------------------------------------
+// 1b. SINGLE INSTANCE LOCK
+// -----------------------------------------------------------------------------
+// Senza lock una seconda istanza parte normalmente, ma il suo backend Python trova
+// la porta 5000 gia' occupata da quello della prima, muore con "Address already in
+// use" e la finestra resta senza backend: l'app sembra rotta a caso e l'utente lo
+// scopre solo al primo Check Query.
+// Il toggle GPU non ne soffre: la vecchia istanza rilascia il lock uscendo, prima
+// che quella rilanciata arrivi a chiederlo (verificato).
+const gotTheLock = app.requestSingleInstanceLock();
+
+if (!gotTheLock) {
+  console.log("Another instance of FGTD is already running. Exiting this one.");
+  app.quit();
+  return;
+}
+
+// Seconda istanza tentata: invece di aprirne una monca, riporta in primo piano
+// la finestra gia' aperta.
+app.on('second-instance', () => {
+  const [existingWindow] = BrowserWindow.getAllWindows();
+  if (existingWindow) {
+    if (existingWindow.isMinimized()) existingWindow.restore();
+    existingWindow.show();
+    existingWindow.focus();
+  }
+});
 
 // -----------------------------------------------------------------------------
 // 2. ROBUST KILL FUNCTION (Promise + Timeout)
@@ -77,9 +104,7 @@ function killBackendWithPromise() {
     });
 }
 
-// -----------------------------------------------------------------------------
-// 3. MENU CONFIGURATION
-// -----------------------------------------------------------------------------
+
 
 function createAppMenu() {
   const template = [
@@ -126,12 +151,8 @@ function createAppMenu() {
                     console.log("Killing backend before reset...");
                     isQuitting = true; 
                     await killBackendWithPromise(); 
-
-                    // --- MODIFICA SIMULAZIONE PROD ---
-                    // Riavvia SEMPRE automaticamente, anche in dev
                     console.log("Relaunching app...");
-                    app.relaunch();
-                    app.exit(0);
+                    restartApp();
                 }
             }
         },
@@ -208,7 +229,6 @@ function createAppMenu() {
   Menu.setApplicationMenu(menu);
 }
 
-// --- FUNZIONE TOGGLE GPU (FORZATA PER SIMULARE PRODUZIONE) ---
 async function toggleGpuSetting() {
   const newState = !currentSettings.enableGpu;
   const stateText = newState ? "ENABLED" : "DISABLED";
@@ -223,7 +243,6 @@ async function toggleGpuSetting() {
   });
 
   if (choice === 0) {
-    // 1. Salva Impostazioni
     currentSettings.enableGpu = newState;
     try {
       fs.writeFileSync(settingsPath, JSON.stringify(currentSettings, null, 2));
@@ -231,16 +250,11 @@ async function toggleGpuSetting() {
       console.error("Error saving settings:", e);
     }
     
-    // 2. Uccidi Backend
     console.log("Preparing to restart...");
     isQuitting = true; 
     await killBackendWithPromise();
-
-    // 3. Riavvio Incondizionato (Simulazione Produzione)
-    // Rimuoviamo il controllo "if (isDev)" per vedere l'effetto reale
-    console.log("Relaunching app now (Production Simulation).");
-    app.relaunch();
-    app.exit(0); 
+    console.log("Relaunching app now.");
+    restartApp();
   } else {
     createAppMenu(); 
   }
@@ -259,9 +273,30 @@ ipcMain.handle('choose-save-location', async () => {
   return canceled ? null : filePath;
 });
 
-// -----------------------------------------------------------------------------
-// FUNZIONE START BACKEND
-// -----------------------------------------------------------------------------
+// Ambiente passato al backend Python.
+// Il backend non puo' dedurre da solo dove electron-builder ha messo le risorse,
+// quindi glielo diciamo: cosi' lo stesso codice funziona in sviluppo e dentro
+// l'AppImage, e l'utente finale non deve installare né scaricare nulla.
+// FGTD_HEADLESS=1 garantisce che in produzione non compaia mai una finestra
+// Chrome; per il debug si lancia l'app con FGTD_HEADLESS=0 nell'ambiente.
+function backendEnv() {
+  const vendorPath = isDev
+    ? path.join(__dirname, 'backend', 'vendor')
+    : path.join(process.resourcesPath, 'backend', 'vendor');
+
+  if (!fs.existsSync(vendorPath)) {
+    console.warn(`[Backend] Chrome imbarcato non trovato in ${vendorPath}.`);
+    console.warn('[Backend] In sviluppo, lancia: tools/fetch_chrome.sh');
+  } else {
+    console.log('[Backend] Chrome imbarcato:', vendorPath);
+  }
+
+  return {
+    ...process.env,
+    FGTD_VENDOR_DIR: vendorPath,
+    FGTD_HEADLESS: process.env.FGTD_HEADLESS || '1',
+  };
+}
 
 function startBackend() {
   console.log('--- Starting Backend (APPIMAGE MODE) ---');
@@ -270,8 +305,6 @@ function startBackend() {
     return;
   }
 
-  // Se è dev, cerca l'AppImage nella cartella backend locale.
-  // Se è prod, cerca in resourcesPath
   const basePath = isDev
     ? path.join(__dirname, "backend", "Backend-x86_64.AppImage")
     : path.join(process.resourcesPath, "backend", "Backend-x86_64.AppImage");
@@ -293,7 +326,8 @@ function startBackend() {
         stdio: 'inherit',
         detached: false,
         windowsHide: true,
-        shell: false 
+        shell: false,
+        env: backendEnv()
       });
 
       backendProcess.on('error', (error) => {
@@ -315,9 +349,105 @@ function startBackend() {
   }
 }
 
+function startBackend1() {
+  console.log('--- Starting Backend (PYTHON SCRIPT MODE) ---');
+  if (isBackendRunning) {
+    console.log('Backend already online.');
+    return;
+  }
+
+  const pythonExecutable = path.join(__dirname, 'venv', 'bin', 'python'); // Usa 'python3' o adatta il path al tuo venv
+  const scriptPath = path.join(__dirname, 'backend','app.py'); 
+
+  console.log('Python executable path:', pythonExecutable);
+  console.log('Script path:', scriptPath);
+
+  try {
+      if (!fs.existsSync(scriptPath)) {
+          throw new Error(`app.py not found at: ${scriptPath}`);
+      }
+
+      backendProcess = spawn(pythonExecutable, [scriptPath], {
+        stdio: 'inherit',
+        detached: false,
+        shell: false,
+        env: backendEnv()
+      });
+
+      backendProcess.on('error', (error) => {
+        console.error(`Error during python backend launch: ${error.message}`);
+        dialog.showErrorBox("Backend Error", "Failed to start Python script.\n" + error.message);
+      });
+
+      backendProcess.on('exit', (code, signal) => {
+        console.log(`Python Backend terminated with code ${code} and signal ${signal}`);
+        isBackendRunning = false;
+        backendProcess = null;
+      });
+
+      isBackendRunning = true;
+      console.log('Python Backend started with PID:', backendProcess.pid);
+  } catch (e) {
+      console.error("CRITICAL: Failed to spawn python backend process:", e);
+      dialog.showErrorBox("Backend Launch Error", e.message);
+  }
+}
+
 // -----------------------------------------------------------------------------
 // WINDOW & LIFECYCLE
 // -----------------------------------------------------------------------------
+
+// shell.openExternal consegna l'URL al sistema operativo, che lo apre con
+// l'handler registrato per quello schema. Vanno passati solo http e https:
+// file:, javascript: o smb: farebbero aprire risorse locali o eseguire codice
+// fuori dal controllo della app.
+
+// Riavvio dell'app. In sviluppo il processo Electron gira sotto concurrently
+// insieme al dev server React: qualunque uscita di Electron fa scattare la
+// --kill-others e porta giu' anche localhost:3000, quindi il processo riaperto da
+// app.relaunch() troverebbe il frontend morto e mostrerebbe una finestra bianca.
+// Nell'app impacchettata (AppImage/deb) non c'e' nessun supervisore e il relaunch
+// e' la cosa giusta.
+function restartApp() {
+  if (isDev) {
+    console.log("Dev mode: relaunch skipped. Restart manually with npm run start.");
+    dialog.showMessageBoxSync({
+      type: "info",
+      title: "Restart required",
+      message: "Settings saved.",
+      detail: "Running in development mode: close this window and start the app again with npm run start to apply the change."
+    });
+    return;
+  }
+  app.relaunch();
+  // app.exit() termina il processo subito, saltando il ciclo before-quit/will-quit
+  // dentro cui Electron esegue il relaunch registrato sopra: l'app moriva senza
+  // riaprirsi. app.quit() percorre il ciclo e fa scattare il riavvio.
+  app.quit();
+}
+
+function openExternalIfSafe(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch (e) {
+    console.warn('Blocked malformed external URL:', rawUrl);
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    console.warn('Blocked non-http external URL:', rawUrl);
+    return false;
+  }
+  shell.openExternal(rawUrl);
+  return true;
+}
+
+// L'interfaccia della app: localhost:3000 in sviluppo, il file buildato in
+// produzione. Tutto il resto e' esterno.
+function isInternalUrl(rawUrl) {
+  if (isDev) return rawUrl.startsWith('http://localhost:3000');
+  return rawUrl.startsWith('file://');
+}
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -329,6 +459,23 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  // I link della UI (GEO, PubMed, NCBI, GitHub) usano window.open e
+  // target="_blank". Senza handler Electron apriva una propria finestra, senza
+  // barra indirizzi ne' cronologia: vanno consegnati al browser dell'utente.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openExternalIfSafe(url);
+    return { action: 'deny' };
+  });
+
+  // Stesso discorso per un link che prova a navigare nella finestra corrente:
+  // rimpiazzerebbe l'interfaccia con la pagina esterna, senza modo di tornare
+  // indietro.
+  win.webContents.on('will-navigate', (event, url) => {
+    if (isInternalUrl(url)) return;
+    event.preventDefault();
+    openExternalIfSafe(url);
   });
 
   if (isDev) {

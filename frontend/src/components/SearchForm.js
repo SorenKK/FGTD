@@ -6,6 +6,20 @@ import logoInPage from './logo_in_page.png';
 import meshData from './mesh.json'; // IMPORTO IL FILE JSON DEI MESH TERMS
 // IMPORTO IL FILE JSON DEI GENI
 import geneData from './GENEINFO_Mammalia_Homo_Sapiens_genes.json';
+
+const toolbarButtonStyle = {
+    padding: '6px 12px',
+    borderRadius: '4px',
+    border: '1px solid #888',
+    backgroundColor: 'transparent',
+    color: 'inherit',
+    cursor: 'pointer',
+    fontSize: '12px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    transition: 'all 0.2s ease',
+};
 const FocusWrapper = ({ fieldId, isFocused, onFocus, onClose, children, description, isDarkMode }) => {
     // Stile per l'overlay (sfondo sfocato)
     const overlayStyle = {
@@ -114,6 +128,7 @@ const FocusWrapper = ({ fieldId, isFocused, onFocus, onClose, children, descript
 const SearchForm = () => {
     
     const [email, setEmail] = useState('');
+    const [apiKey, setApiKey] = useState(''); // NCBI API key, facoltativa
     const [query, setQuery] = useState('');
     
     // --- STATI PER KEYWORDS (GENI) ---
@@ -144,6 +159,12 @@ const SearchForm = () => {
     const [subsetTypes, setSubsetTypes] = useState({});
     const [startDate, setStartDate] = useState({ year: '', month: '', day: '' });
     const [endDate, setEndDate] = useState({ year: '', month: '', day: '' });
+    // Il testo digitato va tenuto a parte: i campi data vivono dentro la modale dei
+    // filtri e chiudendola React smonta il DOM. Un input non controllato si
+    // ripresentava vuoto pur avendo lo stato ancora pieno, cosi' la data mostrata
+    // non era quella poi usata nella query.
+    const [startDateText, setStartDateText] = useState('');
+    const [endDateText, setEndDateText] = useState('');
     const [suppFiles, setSuppFiles] = useState('');
     const toggleDarkMode = () => setIsDarkMode(!isDarkMode);
     const [checkLoading, setCheckLoading] = useState(false);
@@ -153,14 +174,237 @@ const SearchForm = () => {
     const [showPersonalizePrompt, setShowPersonalizePrompt] = useState(false);
     const [confirmLoading, setConfirmLoading] = useState(false);
     const [focusedField, setFocusedField] = useState(null); 
+        const handleReset = () => {
+        setEmail('');
+        setApiKey('');
+        setQuery('');
+        setKeywords('');
+        setMS('');
+        setNumPages('1');
+        setFileType('excel');
+        setMode('normal');
+        setOrganism('');
+        setStudyTypes({});
+        setSubsetTypes({});
+        setSuppFiles('');
+        setAttributeNames({});
+        setStartDate({ year: '', month: '', day: '' });
+        setEndDate({ year: '', month: '', day: '' });
+        setStartDateText('');
+        setEndDateText('');
+        setGenerateFile(true);
+        setRemove(true);
+        setPersonalize(null);
+        setCheckResult(null);
+        setCheckError(null);
+        setHasCheckedQuery(false);
+        setError(null);
+        setSuggestions([]);
+        setGeneSuggestions([]);
+    };
+    // --- FUNZIONE SALVA QUERY ---
+    const saveQueryAsJSON = () => {
+        const dataToSave = {
+            query,
+            email,
+            apiKey,
+            keywords,
+            m_s,
+            numPages,
+            fileType,
+            mode,
+            generateFile,
+            remove: Remove,
+            personalize,
+            organism,
+            studyTypes,
+            subsetTypes,
+            attributeNames, // Salviamo gli attributi selezionati
+            startDate,
+            endDate,
+            suppFiles
+        };
+
+        const blob = new Blob([JSON.stringify(dataToSave, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `FGTD_Query_${query.replace(/\s+/g, '_') || 'export'}.json`;
+        link.click();
+        URL.revokeObjectURL(url);
+    };
+    const handleLoadJSON = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        const fileInputTarget = e.target; 
+
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            try {
+                const data = JSON.parse(event.target.result);
+                
+                if (!data.query && !data.keywords) {
+                    throw new Error("Invalid JSON: The file does not appear to be a valid FGTD query.");
+                }
+
+                // 1. Popolamento Stati Base
+                setQuery(data.query || '');
+                setEmail(data.email || '');
+                setApiKey(data.apiKey || '');
+                setKeywords(data.keywords || '');
+                setMS(data.m_s || '');
+                setNumPages(data.numPages || '1');
+                setFileType(data.fileType || 'excel');
+                setMode(data.mode || 'normal');
+                
+                // 2. Popolamento Flag Booleani
+                setGenerateFile(data.generateFile !== undefined ? data.generateFile : true);
+                setRemove(data.remove !== undefined ? data.remove : true);
+                setPersonalize(data.personalize !== undefined ? data.personalize : null);
+
+                // 3. Popolamento Filtri Testuali
+                setOrganism(data.organism || '');
+                setSuppFiles(data.suppFiles || {}); // <-- Corretto qui (vedi nota sotto)
+
+                // 4. Popolamento Oggetti Complessi
+                setStudyTypes(data.studyTypes || {});
+                setSubsetTypes(data.subsetTypes || {});
+                setAttributeNames(data.attributeNames || {});
+
+                // 5. GESTIONE DATE
+                if (data.startDate) {
+                    const loadedStart = {
+                        year: String(data.startDate.year || ''),
+                        month: String(data.startDate.month || ''),
+                        day: String(data.startDate.day || '')
+                    };
+                    setStartDate(loadedStart);
+                    setStartDateText(formatDateParts(loadedStart));
+                } else {
+                    setStartDate({ year: '', month: '', day: '' });
+                    setStartDateText('');
+                }
+
+                if (data.endDate) {
+                    const loadedEnd = {
+                        year: String(data.endDate.year || ''),
+                        month: String(data.endDate.month || ''),
+                        day: String(data.endDate.day || '')
+                    };
+                    setEndDate(loadedEnd);
+                    setEndDateText(formatDateParts(loadedEnd));
+                } else {
+                    setEndDate({ year: '', month: '', day: '' });
+                    setEndDateText('');
+                }
+
+                setFocusedField(null);
+                setShowPersonalizePrompt(false);
+                
+                // RIMOSSO IL SETTIMEOUT CON L'ALERT NATIVO CHE CONGELAVA IL DOM
+                console.log("Query loaded successfully!"); 
+                
+            } catch (err) {
+                console.error("Load Error:", err);
+                // Anche per l'errore, è meglio usare lo stato 'error' già presente
+                // setError("Error loading JSON: " + err.message);
+                alert("Error loading JSON: " + err.message); // Qui è meno rischioso perché non c'è stato un grosso state update
+            }
+            
+            fileInputTarget.value = '';
+        };
+        reader.readAsText(file);
+    };
+    const copyToClipboard = () => {
+        const fullQuery = buildGeoQueryString();
+        if (!fullQuery) return;
+        navigator.clipboard.writeText(fullQuery);
+        alert("Query copied to clipboard!"); 
+    };
+    const goToGeo = () => {
+        // Richiama la stringa perfetta appena costruita
+        const fullQuery = buildGeoQueryString();
+        if (!fullQuery) return;
+
+        const base_url = "https://www.ncbi.nlm.nih.gov/gds/";
+        
+        // Generazione URL finale codificato
+        const encodedQuery = encodeURIComponent(fullQuery);
+        const url = `${base_url}?term=${encodedQuery}`;
+        
+        window.open(url, '_blank', 'noopener,noreferrer');
+    };
+    const buildGeoQueryString = () => {
+        if (!query) return '';
+
+        let term = query;
+        
+        term += ' AND "gse"[Filter]';
+
+        if (organism) {
+            // Il campo accetta piu' organismi separati da virgola (vedi placeholder).
+            // Vanno emessi come tag distinti in OR: un unico tag con la stringa
+            // intera ("homo sapiens, mice"[Organism]) non e' un organismo valido
+            // per GEO e la query non restituisce nulla.
+            const organisms = organism.split(',').map(o => o.trim()).filter(Boolean);
+            if (organisms.length === 1) {
+                term += ` AND "${organisms[0]}"[Organism]`;
+            } else if (organisms.length > 1) {
+                term += ` AND (${organisms.map(o => `"${o}"[Organism]`).join(' OR ')})`;
+            }
+        }
+
+        const selectedStudyTypes = Object.keys(studyTypes).filter(type => studyTypes[type]);
+        if (selectedStudyTypes.length > 0) {
+            const studyTypeQuery = selectedStudyTypes.map(type => `"${type}"[Filter]`).join(' OR ');
+            term += ` AND (${studyTypeQuery})`;
+        }
+
+        const selectedAttributes = Object.keys(attributeNames).filter(attr => attributeNames[attr]);
+        if (selectedAttributes.length > 0) {
+            const attrQuery = selectedAttributes.map(attr => `"${attr}"[Attribute Name]`).join(' OR ');
+            term += ` AND (${attrQuery})`;
+        }
+
+        // 5. Supplementary Files (LOGICA OR + Mapping Speciale GEO)
+        const suppFileMapping = {
+            "CEL": '"supplementary cell"[Filter]', // GEO usa "cell" con due L
+            "GPR": '"supplementary gpr"[Filter]',
+            "WIG": '"supplementary wig"[Filter]',
+            "BED": '"supplementary bed"[Filter]',
+            "FASTA": '"FASTA"[Supplementary Files]',
+            "FASTQ": '"FASTQ"[Supplementary Files]',
+            "BAM": '"BAM"[Supplementary Files]',
+            "SAM": '"SAM"[Supplementary Files]'
+        };
+
+        if (suppFiles && typeof suppFiles === 'object') {
+            const selectedSuppFiles = Object.keys(suppFiles).filter(file => suppFiles[file]);
+            if (selectedSuppFiles.length > 0) {
+                const suppQuery = selectedSuppFiles
+                    .map(file => suppFileMapping[file] || `"${file}"[Supplementary Files]`) // Fallback di sicurezza
+                    .join(' OR ');
+                term += ` AND (${suppQuery})`;
+            }
+        }
+
+        // 6. Date Range
+        if (startDate.year && endDate.year) {
+            const s = `${startDate.year}/${startDate.month || '01'}/${startDate.day || '01'}`;
+            const e = `${endDate.year}/${endDate.month || '12'}/${endDate.day || '31'}`;
+            term += ` AND ("${s}"[PDAT] : "${e}"[PDAT])`;
+        }
+
+        return term;
+    };
     const focusDescriptions = {
         email: "Your email is required only to access PubMed servers. We don't collect or save any data.",
         query: "Type your biological question here (e.g., 'Lung Cancer'). IMPORTANT: Afterwards, click the 'Check Query' button to validate and filter results.",
-        keywords: "These are semantic elements searched within the abstract or summary. They help narrow down specific genes,pathways,arguments (e.g., 'TP53', 'aging'). You can choose words that are not suggested in the retractable menu",
-        mesh: "MeSH (Medical Subject Headings) are the NLM controlled vocabulary thesaurus used for indexing articles. Use this for broad topic filtering.You can choose words that are not suggested in the retractable menu, but they have to be valid MeSH terms.",
-        numPages: "This determines how deep the scraper goes. It represents the number of pages to process relative to the total found in the 'Check Query' result, more pages means longer time.",
+        keywords: "Keywords are searched by exact match inside the GEO summary and, when available, in the PubMed abstract. For each keyword you enter, a binary column (0/1) will appear in the final table — '1' means the term was found. Because matching is exact, include all relevant variants: e.g. both 'RNA-seq' and 'RNA sequencing'. Keywords differ from MeSH Terms: keywords scan free text (abstract/summary), while MeSH Terms are checked in the controlled PubMed MeSH index. Both contribute to the final Relevance Score.",
+        mesh: "MeSH (Medical Subject Headings) are the official NLM vocabulary used to index PubMed articles. Each term you enter is looked up exclusively in the MeSH section of the linked PubMed article — not in the abstract or summary. If a term is present, the column is marked '1'; if absent, it stays '0', but the paper is NOT excluded from results. Important: terms must be valid NCBI MeSH terms. MeSH Terms differ from Keywords: they provide controlled, standardised topic coverage, while Keywords catch free-text mentions in the abstract.",
+        numPages: "Each GEO page contains 20 datasets. Pages are processed in the order GEO returns them for your query (i.e. GEO's own ranking — NOT by Relevance Score). The Relevance Score is calculated after exploration is complete. So: 1 page = up to 20 datasets, 3 pages = up to 60 datasets. The 'Check Query' button will suggest an appropriate number based on the total results found.",
         fileType: "Choose the output format. Excel is recommended for better readability of complex datasets.",
-        // Aggiungi altri campi se necessario
     };
     const closeFocus = () => setFocusedField(null);
     // --- NUOVO STATO: TRACCIA SE LA QUERY È STATA CONTROLLATA ---
@@ -206,6 +450,16 @@ const SearchForm = () => {
         "genotype/variation", "species", "individual", "other"
     ];
 
+
+    // Accetta spazio, "/", "-" e "." come separatori: con il solo split(' ')
+    // scrivere 2026/01/01 faceva finire l'intera stringa dentro year.
+    const parseDateParts = (value) => {
+        const [year = '', month = '', day = ''] = value.replace(/^[\s/\-.]+/, '').split(/[\s/\-.]+/);
+        return { year, month, day };
+    };
+
+    const formatDateParts = ({ year, month, day }) =>
+        [year, month, day].filter(part => part !== undefined && part !== null && part !== '').join(' ');
 
     const isValidDate = (year, month, day) => {
         const y = parseInt(year);
@@ -374,27 +628,26 @@ const SearchForm = () => {
         setShowConfirmCheckModal(true);
     };
 
-    // --- FUNZIONE 2: ESECUZIONE EFFETTIVA DEL CHECK (Chiamata dal Modal "Yes") ---
     const performCheckQuery = async () => {
-        setShowConfirmCheckModal(false); // Chiudi la modale
-        setConfirmLoading(true); // Attiva lo spinner
-
-        // Segno che il controllo è stato fatto
+        setShowConfirmCheckModal(false); 
+        setConfirmLoading(true); 
         setHasCheckedQuery(true); 
 
-        // Valida le date solo se sono compilate
         if (startDate.year && endDate.year && !validateDateRange()) {
-            setConfirmLoading(false); // Ferma spinner se date invalide
+            setConfirmLoading(false); 
             return;
         }
 
         setCheckLoading(true);
         setCheckError(null);
 
+        // 1. GENERIAMO LA STRINGA PERFETTA
+        const fullQuery = buildGeoQueryString(); 
+
         const requestBody = {
-            query,
-            apply_filters: true,
-            filters: buildFiltersPayload()
+            query: fullQuery, // Inviamo la stringa completa
+            apply_filters: false, // Diciamo al backend di NON usare i click di Selenium
+            filters: {} // Non serve più mandare i dettagli
         };
 
         try {
@@ -420,17 +673,17 @@ const SearchForm = () => {
     };
     const toggleHelp = () => setShowHelp(!showHelp); // Toggle visibilità del messaggio di aiuto
 
-    // --- FUNZIONE DI ESECUZIONE SCRAPING ---
-    // SearchForm si occupa SOLO di costruire il payload e navigare.
-    // L'axios.post è responsabilità di ProcessingPage (componente montato
-    // durante l'attesa) — evita setState su componente già smontato.
     const executeScraping = () => {
         const cleanedMeshTerms = m_s.replace(/,\s*$/, '');
         const cleanedKeywords  = keywords.replace(/,\s*$/, '');
 
+        // 1. GENERIAMO LA STRINGA PERFETTA
+        const fullQuery = buildGeoQueryString();
+
         const requestData = {
-            query,
+            query: fullQuery, // Inviamo la stringa completa
             email,
+            api_key: apiKey, // facoltativa: alza il limite NCBI da 3 a 10 richieste/s
             num_pages: numPages,
             keywords: cleanedKeywords,
             m_s: cleanedMeshTerms,
@@ -438,8 +691,8 @@ const SearchForm = () => {
             mode,
             generate_file: generateFile,
             remove: Remove,
-            apply_filters: personalize,
-            filters: personalize ? buildFiltersPayload() : {},
+            apply_filters: false, // Disabilitiamo i click
+            filters: {},
         };
 
         setShowWarningModal(false);
@@ -467,7 +720,7 @@ const SearchForm = () => {
         }
 
         if (!keywords.trim()) {
-            setError("At least one keyword is required to start scraping.");
+            setError("At least one keyword is required to start.");
             return;
         }
 
@@ -600,13 +853,15 @@ const SearchForm = () => {
             >
                 <div
                     style={{
-                        maxWidth: '600px',
-                        width: '100%',
-                        backgroundColor: isDarkMode ? '#1f1f1f' : 'rgba(255, 255, 255, 0.9)',
-                        padding: '30px',
-                        borderRadius: '8px',
-                        boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
-                    }}
+                            width: '100%',
+                            maxWidth: '600px', 
+                            margin: '0 auto',   
+                            backgroundColor: isDarkMode ? '#1f1f1f' : 'rgba(255, 255, 255, 0.9)',
+                            padding: 'clamp(15px, 5vw, 30px)', 
+                            borderRadius: '8px',
+                            boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
+                            boxSizing: 'border-box' 
+                        }}
                 >
                     <h1
                         style={{
@@ -626,11 +881,116 @@ const SearchForm = () => {
                             lineHeight: '18.5px',
                         }}
                     >
-                        Your tool to start your new searches, with just one click! Just enter keywords (We suggest at least 2) and MeSH Terms, and the app will do all the work for you: it will collect scientific information from PubMed and GEO, organize it into an Excel file ready for download. Simplify your search, optimize your time and start your projects immediately with ease (watch out for duplicated elements between keywords and MeSH Terms).
+                        Your tool to start your new searches, with just one click! Just enter keywords (We suggest at least 2) and MeSH Terms, and the app will do all the work for you: it will collect scientific information from PubMed and GEO, organize it into an Excel file ready for download. Simplify your search, optimize your time and start your projects immediately with ease (watch out for duplicated elements between keywords and MeSH Terms) You can save your queries as JSON files to your local machine and load it again later. Check our <a href="https://github.com/SorenKK/FGTD/tree/main" target="_blank" rel="noopener noreferrer" style={{ color: isDarkMode ? '#1e90ff' : '#0066cc', fontWeight: 'bold', textDecoration: 'none' }} onMouseEnter={(e) => e.target.style.textDecoration = 'underline'} onMouseLeave={(e) => e.target.style.textDecoration = 'none'}>GitHub Repository</a> for more information and a tutorial step by step.
                     </p>
 
                     {error && <p style={{ color: 'red' }}>{error}</p>}
                     {loading && <p style={{ color: isDarkMode ? '#1e90ff' : '#0066cc' }}>Processing...</p>}
+
+                    {/* --- TOOLBAR DI SERVIZIO CENTRATA --- */}
+                    <div style={{
+                        display: 'flex',
+                        flexDirection: 'column', // Mettiamo i pulsanti sopra e la query sotto se presente
+                        alignItems: 'center',
+                        gap: '15px',
+                        marginBottom: '25px',
+                        padding: '15px',
+                        backgroundColor: isDarkMode ? '#2b2b2b' : '#f8fafc',
+                        borderRadius: '12px',
+                        border: `1px solid ${isDarkMode ? '#444' : '#e2e8f0'}`,
+                        width: '100%',
+                        boxSizing: 'border-box'
+                    }}>
+                        {/* Contenitore Pulsanti JSON al centro */}
+                        <div style={{ display: 'flex', gap: '15px', justifyContent: 'center', width: '100%' }}>
+                            <button 
+                                type="button" 
+                                onClick={saveQueryAsJSON} 
+                                style={{ ...toolbarButtonStyle, borderColor: isDarkMode ? '#555' : '#ccc' }}
+                                onMouseEnter={(e) => e.target.style.backgroundColor = isDarkMode ? '#444' : '#eee'}
+                                onMouseLeave={(e) => e.target.style.backgroundColor = 'transparent'}
+                            >
+                                💾 Save JSON
+                            </button>
+                            
+                            <label 
+                                style={{ ...toolbarButtonStyle, borderColor: isDarkMode ? '#555' : '#ccc', cursor: 'pointer' }}
+                                onMouseEnter={(e) => e.target.style.backgroundColor = isDarkMode ? '#444' : '#eee'}
+                                onMouseLeave={(e) => e.target.style.backgroundColor = 'transparent'}
+                            >
+                                📂 Load JSON
+                                <input type="file" accept=".json" onChange={handleLoadJSON} style={{ display: 'none' }} />
+                            </label>
+                        </div>
+
+                        {/* Sezione Copia Query GEO (Appare solo se c'è testo) */}
+                        {query && (
+                            <div style={{ 
+                                display: 'flex', 
+                                flexDirection: 'column', 
+                                alignItems: 'center', 
+                                gap: '8px', 
+                                width: '100%',
+                                borderTop: `1px solid ${isDarkMode ? '#444' : '#e2e8f0'}`,
+                                paddingTop: '10px'
+                            }}>
+                                <span style={{ fontWeight: 'bold', fontSize: '11px', color: isDarkMode ? '#aaa' : '#666' }}>
+                                    GEO DATABASE QUERY:
+                                </span>
+                                <div style={{ display: 'flex', width: '100%', gap: '8px' }}>
+                                    <input 
+                                        readOnly 
+                                        value={buildGeoQueryString()} 
+                                        style={{
+                                            flex: 1,
+                                            padding: '8px 12px',
+                                            borderRadius: '4px',
+                                            border: '1px solid #ccc',
+                                            backgroundColor: isDarkMode ? '#1a1a1a' : '#fff',
+                                            color: isDarkMode ? '#fff' : '#333',
+                                            fontSize: '12px',
+                                            textAlign: 'left' // Meglio allineato a sinistra se la query è lunga
+                                        }}
+                                    />
+                                    
+                                    {/* Tasto Copia (Secondario) */}
+                                    <button 
+                                        type="button" 
+                                        onClick={copyToClipboard} 
+                                        title="Copy to clipboard"
+                                        style={{ 
+                                            ...toolbarButtonStyle, 
+                                            backgroundColor: isDarkMode ? '#444' : '#eee', 
+                                            padding: '8px 12px'
+                                        }}
+                                    >
+                                        Copy
+                                    </button>
+
+                                    {/* Tasto Go To GEO (Primario) */}
+                                    <button 
+                                        type="button" 
+                                        onClick={goToGeo} 
+                                        style={{ 
+                                            ...toolbarButtonStyle, 
+                                            backgroundColor: isDarkMode ? '#1e90ff' : '#0066cc', 
+                                            color: 'white', 
+                                            border: 'none',
+                                            fontWeight: 'bold',
+                                            padding: '8px 16px'
+                                        }}
+                                    >
+                                        Go to GEO ↗
+                                    </button>
+                                </div>
+                                {/* AGGIUNGI QUESTO SOTTO */}
+                                <span style={{ fontSize: '10px', color: '#1e90ff', marginTop: '4px' }}>
+                                    * Note: Click on clear all if The Geo page does not display the expected number of results. GEO's interface can be inconsistent, and this often resolves the issue. 
+                                            Also, when loading a JSON, the date filter may not display correctly. If this happens, or if you want to change the date range, please re-enter it manually.
+                                </span>
+                            </div>
+                        )}
+                    </div>
 
                     <form onSubmit={handleSubmit}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -662,6 +1022,62 @@ const SearchForm = () => {
                                         value={email}
                                         onChange={(e) => setEmail(e.target.value)}
                                         required
+                                        style={{
+                                            width: '100%',
+                                            padding: '10px 10px 10px 40px',
+                                            border: '1px solid #ddd',
+                                            borderRadius: '4px',
+                                            backgroundColor: isDarkMode ? '#333333' : '#ffffff',
+                                            color: isDarkMode ? '#ffffff' : '#000000',
+                                        }}
+                                    />
+                                </div>
+                            </FocusWrapper>
+
+                            {/* --- NCBI API KEY (facoltativa) --- */}
+                            <FocusWrapper
+                                fieldId="apiKey"
+                                isFocused={focusedField === 'apiKey'}
+                                onFocus={() => setFocusedField('apiKey')}
+                                onClose={closeFocus}
+                                isDarkMode={isDarkMode}
+                                description={<>
+                                    Optional. Without a key NCBI allows 3 requests per second; with one it
+                                    allows 10, so searches over many pages finish faster. Create a free key
+                                    from{' '}
+                                    <a
+                                        href="https://account.ncbi.nlm.nih.gov/settings/"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={(e) => e.stopPropagation()}
+                                        style={{
+                                            color: isDarkMode ? '#1e90ff' : '#0066cc',
+                                            fontWeight: 'bold',
+                                            textDecoration: 'none'
+                                        }}
+                                        onMouseEnter={(e) => e.target.style.textDecoration = 'underline'}
+                                        onMouseLeave={(e) => e.target.style.textDecoration = 'none'}
+                                    >your NCBI account settings</a>, under &quot;API Key Management&quot;.
+                                    The key is used only to talk to NCBI and is never sent anywhere else.
+                                </>}
+                            >
+                                <div style={{ position: 'relative', marginBottom: '5px' }}>
+                                    <FaKey
+                                        style={{
+                                            position: 'absolute',
+                                            top: '50%',
+                                            left: '10px',
+                                            transform: 'translateY(-50%)',
+                                            color: isDarkMode ? '#ffffff' : '#000080',
+                                            pointerEvents: 'none',
+                                            zIndex: 1
+                                        }}
+                                    />
+                                    <input
+                                        type="text"
+                                        placeholder="NCBI API key (optional)"
+                                        value={apiKey}
+                                        onChange={(e) => setApiKey(e.target.value.trim())}
                                         style={{
                                             width: '100%',
                                             padding: '10px 10px 10px 40px',
@@ -1013,7 +1429,7 @@ const SearchForm = () => {
                                                 checkResult?.series_count
                                                     ? Math.min(parseInt(numPages, 10) * 20, checkResult.series_count)
                                                     : parseInt(numPages, 10) * 20
-                                            } out of {checkResult?.series_count ?? '...'} will be elaborated)
+                                            } GeoSeries out of {checkResult?.series_count ?? '...'} will be elaborated)
                                         </span>
                                     )}
                                 </div>
@@ -1131,7 +1547,7 @@ const SearchForm = () => {
                             {showHelpMode && (
                                 <div
                                     style={{
-                                        position: 'fixed',
+                                        position: 'relative',
                                         bottom: '10px',
                                         left: '30px',
                                         backgroundColor: isDarkMode ? '#333333' : '#ffffff',
@@ -1168,7 +1584,25 @@ const SearchForm = () => {
                                 fontSize: '16px',
                             }}
                         >
-                            {(loading || confirmLoading) ? 'Loading...' : 'Start Scraping'}
+                            {(loading || confirmLoading) ? 'Loading...' : 'Start exploring!'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleReset}
+                            style={{
+                                backgroundColor: isDarkMode ? '#555' : '#ccc',
+                                cursor: 'pointer',
+                                color: isDarkMode ? '#fff' : '#000',
+                                border: 'none',
+                                padding: '12px',
+                                borderRadius: '4px',
+                                marginTop: '10px',
+                                width: '100%',
+                                fontFamily: 'Inter, Arial, sans-serif',
+                                fontSize: '16px',
+                            }}
+                        >
+                            Reset Fields
                         </button>
 
                     </form>
@@ -1229,6 +1663,30 @@ const SearchForm = () => {
                                     </button>
                                 </div>
 
+                                {/* Nota esplicativa: chiarisce la provenienza dei filtri e perché
+                                    conviene usarli da qui invece di scrivere la sintassi a mano. */}
+                                <div style={{
+                                    border: `1px solid ${isDarkMode ? '#2c5282' : '#bee3f8'}`,
+                                    backgroundColor: isDarkMode ? '#1a2a3a' : '#ebf8ff',
+                                    borderRadius: '6px',
+                                    padding: '12px',
+                                    marginBottom: '15px',
+                                    fontSize: '12px',
+                                    lineHeight: '1.6',
+                                    color: isDarkMode ? '#cbd5e0' : '#2d3748'
+                                }}>
+                                    <div style={{ fontWeight: 'bold', marginBottom: '6px', color: isDarkMode ? '#63b3ed' : '#2b6cb0' }}>
+                                        These are GEO's own filters
+                                    </div>
+                                    The options below are the native filters that NCBI GEO DataSets offers for
+                                    your query. FGTD reports them exactly as GEO provides them &mdash; it does not
+                                    rename, reinterpret or add filtering criteria of its own.
+                                    <div style={{ marginTop: '8px' }}>
+                                        Set them here instead of typing filter syntax into the search box: FGTD
+                                        builds the advanced query for you, so there is no GEO syntax to get wrong.
+                                    </div>
+                                </div>
+
                                 <p style={{ fontStyle: 'italic', fontWeight: 'bold', fontSize: '12px', marginBottom: '15px', color: isDarkMode ? '#aaa' : '#666' }}>
                                     (Checking the query is required to enable these filters in the research.)
                                 </p>
@@ -1257,6 +1715,9 @@ const SearchForm = () => {
                                             border: '1px solid',
                                             borderColor: isDarkMode ? '#888' : '#ccc',
                                             borderRadius: '4px',
+                                            maxHeight: '100px',
+                                            overflowY: 'scroll',
+                                            fontSize: '18px',
                                         }}
                                         placeholder='e.g. homo sapiens, mice'
                                     />
@@ -1265,7 +1726,7 @@ const SearchForm = () => {
                                 {/* Study Types */}
                                 <div style={{ marginBottom: '15px' }}>
                                     <strong>Study Types</strong>
-                                    <div style={{ maxHeight: '150px', overflowY: 'scroll', border: '1px solid #ccc', padding: '5px', borderRadius: '4px', marginTop: '5px' }}>
+                                    <div style={{ maxHeight: '250px', overflowY: 'scroll', border: '1px solid #ccc', padding: '5px', borderRadius: '4px', marginTop: '5px', fontSize: '18px' }}>
                                         {allStudyTypes.map(type => (
                                             <div key={type}>
                                                 <input
@@ -1281,10 +1742,10 @@ const SearchForm = () => {
                                 {/* Subset Types */}
                                 <div style={{ marginBottom: '15px' }}>
                                     <strong>Subset Types</strong>
-                                    <p style={{ fontStyle: 'italic', fontSize: '11px', margin: '2px 0 5px 0', opacity: 0.8 }}>
+                                    <p style={{ fontStyle: 'italic', fontSize: '11px', margin: '2px 0 5px 0', opacity: 0.7, fontSize: '14px' }}>
                                         (Extremely selective, use with caution)
                                     </p>
-                                    <div style={{ maxHeight: '100px', overflowY: 'scroll', border: '1px solid #ccc', padding: '5px', borderRadius: '4px' }}>
+                                    <div style={{ maxHeight: '250px', overflowY: 'scroll', border: '1px solid #ccc', padding: '5px', borderRadius: '4px', fontSize: '18px' }}>
                                         {allSubsetTypes.map(sub => (
                                             <div key={sub}>
                                                 <input
@@ -1300,13 +1761,13 @@ const SearchForm = () => {
                                 {/* Attribute Names */}
                                 <div style={{ marginBottom: '15px' }}>
                                     <strong>Attribute Names</strong>
-                                    <div style={{ display: 'flex', gap: '5px', marginBottom: '5px', marginTop: '5px' }}>
+                                    <div style={{ maxHeight: '35px', display: 'flex', gap: '5px', marginBottom: '5px', marginTop: '5px', overflowY: 'scroll', fontSize: '18px' }}>
                                         <input
                                             type="text"
                                             placeholder="Add custom (e.g. cell type)"
                                             value={customAttribute}
                                             onChange={(e) => setCustomAttribute(e.target.value)}
-                                            style={{ flex: 1, padding: '5px', borderRadius: '4px', border: '1px solid #ccc',backgroundColor: isDarkMode ? '#555' : '#fff',color: isDarkMode ? '#fff' : '#000',border: '1px solid',borderColor: isDarkMode ? '#888' : '#ccc',borderRadius: '4px', }}
+                                            style={{ maxHeight: '35px', fontSize: '18px', flex: 1, padding: '5px', borderRadius: '4px', border: '1px solid #ccc',backgroundColor: isDarkMode ? '#555' : '#fff',color: isDarkMode ? '#fff' : '#000',border: '1px solid',borderColor: isDarkMode ? '#888' : '#ccc',borderRadius: '4px', }}
                                         />
                                         <button
                                             type="button"
@@ -1322,7 +1783,7 @@ const SearchForm = () => {
                                             Add
                                         </button>
                                     </div>
-                                    <div style={{ maxHeight: '100px', overflowY: 'scroll', border: '1px solid #ccc', padding: '5px', borderRadius: '4px', }}>
+                                    <div style={{ maxHeight: '250px', overflowY: 'scroll', border: '1px solid #ccc', padding: '5px', borderRadius: '4px', fontSize: '18px' }}>
                                         {allAttributeNames.map(attr => (
                                             <div key={attr}>
                                                 <input
@@ -1354,28 +1815,30 @@ const SearchForm = () => {
                                 }}>
                                     <label><strong>Date Range</strong></label>
                                     <div style={{ display: 'flex', gap: '10px', marginTop: '5px' }}>
-                                        <div style={{ flex: 1 }}>
+                                        <div style={{ flex: 1, fontSize: '18px' }}>
                                             <small>From:</small>
                                             <input
                                                 type="text"
                                                 placeholder="YYYY MM DD"
+                                                value={startDateText}
                                                 onChange={(e) => {
-                                                    const [y, m, d] = e.target.value.split(' ');
-                                                    setStartDate({ year: y, month: m, day: d });
+                                                    setStartDateText(e.target.value);
+                                                    setStartDate(parseDateParts(e.target.value));
                                                 }}
-                                                style={{ width: '100%', padding: '5px', borderRadius: '4px', border: '1px solid #ccc',backgroundColor: isDarkMode ? '#555' : '#fff',color: isDarkMode ? '#fff' : '#000',border: '1px solid',borderColor: isDarkMode ? '#888' : '#ccc',borderRadius: '4px', }}
+                                                style={{ fontSize: '18px', width: '100%', padding: '5px', borderRadius: '4px', border: '1px solid #ccc',backgroundColor: isDarkMode ? '#555' : '#fff',color: isDarkMode ? '#fff' : '#000',border: '1px solid',borderColor: isDarkMode ? '#888' : '#ccc',borderRadius: '4px', }}
                                             />
                                         </div>
-                                        <div style={{ flex: 1 }}>
+                                        <div style={{ flex: 1, fontSize: '18px' }}>
                                             <small>To:</small>
                                             <input
                                                 type="text"
                                                 placeholder="YYYY MM DD"
+                                                value={endDateText}
                                                 onChange={(e) => {
-                                                    const [y, m, d] = e.target.value.split(' ');
-                                                    setEndDate({ year: y, month: m, day: d });
+                                                    setEndDateText(e.target.value);
+                                                    setEndDate(parseDateParts(e.target.value));
                                                 }}
-                                                style={{ width: '100%', padding: '5px', borderRadius: '4px', border: '1px solid #ccc',backgroundColor: isDarkMode ? '#555' : '#fff',color: isDarkMode ? '#fff' : '#000',border: '1px solid',borderColor: isDarkMode ? '#888' : '#ccc',borderRadius: '4px', }}
+                                                style={{ fontSize: '18px', width: '100%', padding: '5px', borderRadius: '4px', border: '1px solid #ccc',backgroundColor: isDarkMode ? '#555' : '#fff',color: isDarkMode ? '#fff' : '#000',border: '1px solid',borderColor: isDarkMode ? '#888' : '#ccc',borderRadius: '4px', }}
                                             />
                                         </div>
                                     </div>
@@ -1384,7 +1847,7 @@ const SearchForm = () => {
                                 {/* Supp Files */}
                                 <div style={{ marginBottom: '20px' }}>
                                     <strong>Supplementary Files</strong>
-                                    <div style={{ maxHeight: '80px', overflowY: 'scroll', border: '1px solid #ccc', padding: '5px', borderRadius: '4px', marginTop: '5px' }}>
+                                    <div style={{ fontSize: '18px', maxHeight: '250px', overflowY: 'scroll', border: '1px solid #ccc', padding: '5px', borderRadius: '4px', marginTop: '5px' }}>
                                         {allSupplementaryFiles.map(file => (
                                             <div key={file}>
                                                 <input
@@ -1471,7 +1934,7 @@ const SearchForm = () => {
                                 
                                 <p style={{ marginBottom: '25px', lineHeight: '1.5', fontSize: '14px' }}>
                                     You haven't checked the query results or applied filters yet.<br/><br/>
-                                    We strongly suggest checking the data volume before scraping to avoid empty results or long waiting times.
+                                    We strongly suggest checking the data volume before proceeding to avoid empty results or long waiting times.
                                 </p>
 
                                 <div style={{ display: 'flex', gap: '15px', justifyContent: 'center' }}>
@@ -1664,7 +2127,9 @@ const SearchForm = () => {
                     fontSize: '14px',
                 }}
             >
-                <p>&copy; 2026 FGTD Desktop App. All rights reserved.</p>
+                <p>&copy; 2026 FGTD Desktop App. All rights reserved. 
+                    If you found the tool useful, consider leaving a review or sharing it with colleagues and cite: ...
+                </p>
             </footer>
         </div>
     );

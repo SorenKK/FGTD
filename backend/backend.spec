@@ -47,10 +47,10 @@ hidden_imports = [
     'selenium', 'bs4', 'pandas', 'ctypes', 'Bio', 'Bio.Entrez', 'Bio.Medline',
     'selenium.webdriver.chrome.service', 'selenium.webdriver.common.by',
     'selenium.webdriver.support.ui', 'selenium.webdriver.support.expected_conditions',
-    'selenium.common.exceptions', 'webdriver_manager.chrome',
+    'selenium.common.exceptions',
     'flask', 'flask_cors', 'logging', 'queue', 'html5lib', 'scraper',
-    'pkg_resources.py2_warn',
-    
+    'pkg_resources.py2_warn', 'json', 'urllib.parse',
+
     # --- NUOVI IMPORT PER AI (QDRANT / SENTENCE TRANSFORMERS) ---
     'sentence_transformers',
     'qdrant_client',
@@ -77,7 +77,6 @@ datas = (
     collect_data_files('openpyxl') +
     collect_data_files('werkzeug') +
     collect_data_files('requests') +
-    collect_data_files('webdriver_manager') +
 
     # --- NUOVI DATI AI ---
     collect_data_files('sentence_transformers') +

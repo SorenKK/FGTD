@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend, PieChart, Pie, Cell, LineChart, Line } from 'recharts';
 import { Network, DataSet } from 'vis-network/standalone';
-
 // --- HELPER LOGICA DOWNLOAD (SVG PURO PER GRAFICI) ---
 const performDownload = (ref, fileName, isCanvas = false, networkInstance = null) => {
     if (!ref.current) return;
@@ -47,7 +46,6 @@ const performDownload = (ref, fileName, isCanvas = false, networkInstance = null
         }, 100);
 
     } else {
-        // --- LOGICA GRAFICI (RECHARTS) -> SVG ---
         const svgElement = ref.current.querySelector('svg');
         if (svgElement) {
             const serializer = new XMLSerializer();
@@ -84,19 +82,19 @@ const DownloadMenu = ({ chartRef, fileName, isCanvas, btnStyle }) => {
     );
 };
 
-// --- COMPONENTI INTERNI ---
 
 const DataVisualization = ({ tableData, isDarkMode }) => {
   const networkRef = useRef(null);
   const barChartRef = useRef(null);
   const pieChartRef = useRef(null);
   const lineChartRef = useRef(null);
-  
-  // Ref per l'istanza di Vis Network
   const visNetworkInstance = useRef(null);
 
   const [selectedPaper, setSelectedPaper] = useState(tableData.length > 0 ? tableData[0]['Title/PMID'] : null);
-  const relevantColumns = Object.keys(tableData[0] || {}).slice(23);
+  const [mapFilters, setMapFilters] = useState({ high: true, medium: true, low: true, lowest: true });
+  const [similarProjectsList, setSimilarProjectsList] = useState([]);
+  const [currentMapData, setCurrentMapData] = useState({ nodes: [], edges: [] });
+  const relevantColumns = Object.keys(tableData[0] || {}).slice(23).filter(col => col !== 'Vector');
 
   const statistics = useMemo(() => {
     if (!tableData.length) return {};
@@ -117,116 +115,164 @@ const DataVisualization = ({ tableData, isDarkMode }) => {
     return stats;
   }, [tableData, relevantColumns]);
 
-  const stopwords = new Set([
-      "a", "about", "above", "across", "after", "afterwards", "again", "against", "all", "almost", "alone", "along", 
-      "already", "also", "although", "always", "am", "among", "amongst", "amoungst", "amount", "an", "and", "another", 
-      "any", "anyhow", "anyone", "anything", "anyway", "anywhere", "are", "around", "as", "at", "back", "be", "became", 
-      "because", "become", "becomes", "becoming", "been", "before", "beforehand", "behind", "being", "below", "beside", 
-      "besides", "between", "beyond", "bill", "both", "bottom", "but", "by", "call", "can", "cannot", "cant", "co", "con", 
-      "could", "couldnt", "cry", "de", "describe", "detail", "do", "done", "down", "due", "during", "each", "eg", "eight", 
-      "either", "eleven", "else", "elsewhere", "empty", "enough", "etc", "even", "ever", "every", "everyone", "everything", 
-      "everywhere", "except", "few", "fifteen", "fifty", "fill", "find", "fire", "first", "five", "for", "former", 
-      "formerly", "forty", "found", "four", "from", "front", "full", "further", "get", "give", "go", "had", "has", "hasnt", 
-      "have", "he", "hence", "her", "here", "hereafter", "hereby", "herein", "hereupon", "hers", "herself", "him", 
-      "himself", "his", "how", "however", "hundred", "ie", "if", "in", "inc", "indeed", "interest", "into", "is", "it", 
-      "its", "itself", "keep", "last", "latter", "latterly", "least", "less", "ltd", "made", "many", "may", "me", 
-      "meanwhile", "might", "mill", "mine", "more", "moreover", "most", "mostly", "move", "much", "must", "my", "myself", 
-      "name", "namely", "neither", "never", "nevertheless", "next", "nine", "no", "nobody", "none", "noone", "nor", "not", 
-      "nothing", "now", "nowhere", "of", "off", "often", "on", "once", "one", "only", "onto", "or", "other", "others", 
-      "otherwise", "our", "ours", "ourselves", "out", "over", "own", "part", "per", "perhaps", "please", "put", "rather", 
-      "re", "same", "see", "seem", "seemed", "seeming", "seems", "serious", "several", "she", "should", "show", "side", 
-      "since", "sincere", "six", "sixty", "so", "some", "somehow", "someone", "something", "sometime", "sometimes", 
-      "somewhere", "still", "such", "system", "take", "ten", "than", "that", "the", "their", "them", "themselves", "then", 
-      "thence", "there", "thereafter", "thereby", "therefore", "therein", "thereupon", "these", "they", "thick", "thin", 
-      "third", "this", "those", "though", "three", "through", "throughout", "thru", "thus", "to", "together", "too", 
-      "top", "toward", "towards", "twelve", "twenty", "two", "un", "under", "until", "up", "upon", "us", "very", "via", 
-      "was", "we", "well", "were", "what", "whatever", "when", "whence", "whenever", "where", "whereafter", "whereas", 
-      "whereby", "wherein", "whereupon", "wherever", "whether", "which", "while", "whither", "who", "whoever", "whole", 
-      "whom", "whose", "why", "will", "with", "within", "without", "would", "yet", "you", "your", "yours", "yourself", 
-      "yourselves"
-  ]);
-  
-  // Tokenizer simile a Python r'\b\w+\b'
-  const tokenize = (text) => {
-      return text.toLowerCase()
-          .replace(/[^a-z0-9\s]/g, ' ') 
-          .split(/\s+/)                
-          .filter(word => word.length > 1 && !stopwords.has(word));
-  };
-
-  const calculateTFIDF = (documents) => {
-    // 1. Term Frequency (TF)
-    const termFrequencies = documents.map(doc => {
-        const words = tokenize(doc);
-        const freq = {};
-        words.forEach(word => { freq[word] = (freq[word] || 0) + 1; });
-        return freq; 
-    });
-
-    // 2. Inverse Document Frequency (IDF) - Formula sklearn smooth_idf=True
-    const docCount = documents.length;
-    const allWords = new Set(termFrequencies.flatMap(tf => Object.keys(tf)));
-    const idf = {};
-
-    allWords.forEach(word => {
-        const docFreq = termFrequencies.filter(doc => doc[word]).length;
-        idf[word] = Math.log((1 + docCount) / (1 + docFreq)) + 1;
-    });
-
-    // 3. TF-IDF Vectors
-    const tfidf = termFrequencies.map(doc => {
-        const docTFIDF = {};
-        Object.keys(doc).forEach(word => {
-            docTFIDF[word] = doc[word] * idf[word];
-        });
-        return docTFIDF;
-    });
-
-    return tfidf;
-  };
-  
-  const cosineSimilarity = (vec1, vec2) => {
-      const allWords = new Set([...Object.keys(vec1), ...Object.keys(vec2)]);
-      const dotProduct = [...allWords].reduce((sum, word) => sum + (vec1[word] || 0) * (vec2[word] || 0), 0);
-      const magnitude1 = Math.sqrt(Object.values(vec1).reduce((sum, val) => sum + val ** 2, 0));
-      const magnitude2 = Math.sqrt(Object.values(vec2).reduce((sum, val) => sum + val ** 2, 0));
-      return magnitude1 && magnitude2 ? dotProduct / (magnitude1 * magnitude2) : 0;
+  const cosineSimilarity = (vecA, vecB) => {
+      let dotProduct = 0, normA = 0, normB = 0;
+      for (let i = 0; i < vecA.length; i++) {
+          dotProduct += vecA[i] * vecB[i];
+          normA += vecA[i] * vecA[i];
+          normB += vecB[i] * vecB[i];
+      }
+      return (normA === 0 || normB === 0) ? 0 : dotProduct / (Math.sqrt(normA) * Math.sqrt(normB));
   };
   
   const calculateSimilarity = (papers, selectedIndex) => {
       if (!papers || !Array.isArray(papers) || selectedIndex < 0 || selectedIndex >= papers.length) return [];
-      
-      const texts = papers.map(paper => {
-          const summary = new DOMParser().parseFromString(paper.Summary || '', 'text/html').body.textContent.trim();
-          const keywords = relevantColumns
-              .filter(key => parseInt(paper[key]) === 1)
-              .join(' ');
-          
-          return `${summary} ${keywords}`;
+      const vectors = papers.map(paper => {
+          try { return JSON.parse(paper.Vector || "[]"); } 
+          catch (e) { return []; }
       });
+      const selectedVector = vectors[selectedIndex];
+      if (!selectedVector || selectedVector.length === 0) return papers.map(() => 0);
 
-      const tfidfVectors = calculateTFIDF(texts);
-      return tfidfVectors.map((vec, i) => cosineSimilarity(tfidfVectors[selectedIndex], vec));
+      return vectors.map(vec => {
+          if (!vec || vec.length === 0) return 0;
+          return cosineSimilarity(selectedVector, vec);
+      });
   };
 
   function extractPMID(paper) {
-    const htmlContent = paper["Title/PMID"] || "";
-    const match = /PMID[:\s]*(\d+)/i.exec(htmlContent);
-    return match ? match[1] : new DOMParser().parseFromString(htmlContent, "text/html").body.textContent.trim() || "No PMID";
+    const htmlContent = String(paper["Title/PMID"] || "");
+    return new DOMParser().parseFromString(htmlContent, "text/html").body.textContent.trim() || "No PMID";
   }
+  
   function extractGSE(paper) {
-    const htmlContent = paper["GSE"] || "";
-    const match = /GSE[:\s]*(\d+)/i.exec(htmlContent);
-    return match ? match[1] : new DOMParser().parseFromString(htmlContent, "text/html").body.textContent.trim() || "No GSE";
+    const htmlContent = String(paper["GSE"] || "");
+    return new DOMParser().parseFromString(htmlContent, "text/html").body.textContent.trim() || "No GSE";
   }
   const cleanHTML = (htmlString) => {
     const doc = new DOMParser().parseFromString(htmlString, 'text/html');
     doc.querySelectorAll('button, script, style').forEach(el => el.remove());
     return doc.body.textContent.trim();
   };
+  // --- FUNZIONE PER SCARICARE LA LISTA IN CSV ---
+  const downloadSimilarProjectsCSV = () => {
+      if (similarProjectsList.length === 0) {
+          alert('No projects to download. Please adjust your filters or select a different paper.');
+          return;
+      }
   
-// --- NUOVO USEEFFECT PER LA RETE (Boosted Scores) ---
-  useEffect(() => {
+      
+      // Creazione degli Header della tabella
+      const headers = ['GSE', 'PMID', 'Match Score', 'GSE URL', 'BioProject URL'];
+      const csvRows = [headers.join(',')];
+      
+      // Riempimento dei dati
+      similarProjectsList.forEach(proj => {
+          const row = [
+              `"${proj.gse}"`,
+              `"${proj.pmid}"`,
+              `"${proj.match}"`,
+              `"${proj.gseUrl || 'N/A'}"`,
+              `"${proj.bpUrl || 'N/A'}"`
+          ];
+          csvRows.push(row.join(','));
+      });
+      
+      // Creazione e download del file
+      const csvContent = csvRows.join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      
+      // Nome del file dinamico in base al paper selezionato
+      const safeName = selectedPaper ? selectedPaper.replace(/[^a-z0-9]/gi, '_').substring(0, 30) : 'Map';
+      link.download = `Similar_Projects_${safeName}.csv`;
+      
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(link.href);
+  };
+  // --- FUNZIONE PER SCARICARE LA MAPPA INTERATTIVA (HTML) ---
+  const downloadInteractiveHTML = () => {
+      if (currentMapData.nodes.length === 0) {
+          alert('Map is not ready yet!');
+          return;
+      }
+
+      // Costruiamo un'intera pagina web all'interno di una stringa
+      const htmlContent = `
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+              <meta charset="UTF-8">
+              <title>FGTD - Interactive Similarity Map</title>
+              <script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+              <style>
+                  body { margin: 0; padding: 0; background-color: ${isDarkMode ? '#222' : '#fff'}; font-family: sans-serif; color: ${isDarkMode ? '#fff' : '#000'}; }
+                  #mynetwork { width: 100vw; height: 100vh; }
+                  .header { position: absolute; top: 15px; left: 15px; z-index: 10; background: ${isDarkMode ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.9)'}; padding: 15px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.2); border: 1px solid #8a2be2; }
+                  h3 { margin: 0 0 5px 0; color: #8a2be2; }
+                  p { margin: 0; font-size: 13px; }
+              </style>
+          </head>
+          <body>
+              <div class="header">
+                  <h3>FGTD Similarity Map</h3>
+                  <p>Interactive Offline View. Drag nodes to explore!</p>
+              </div>
+              <div id="mynetwork"></div>
+              
+              <script type="text/javascript">
+                  // Inseriamo i dati esatti dell'utente nel file
+                  var nodesData = ${JSON.stringify(currentMapData.nodes)};
+                  var edgesData = ${JSON.stringify(currentMapData.edges)};
+                  
+                  var nodes = new vis.DataSet(nodesData);
+                  var edges = new vis.DataSet(edgesData);
+                  
+                  var container = document.getElementById('mynetwork');
+                  var data = { nodes: nodes, edges: edges };
+                  var options = {
+                      nodes: { shape: 'dot', font: { size: 14, color: '${isDarkMode ? '#fff' : '#000'}' } },
+                      edges: { smooth: { type: 'continuous' } },
+                      layout: { improvedLayout: true },
+                      physics: { 
+                          enabled: true, 
+                          stabilization: { iterations: 200 },
+                          barnesHut: { gravitationalConstant: -3000, springLength: 200 }
+                      }
+                  };
+                  var network = new vis.Network(container, data, options);
+              </script>
+          </body>
+          </html>
+      `;
+
+      // Creazione del file e Download
+      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      const safeName = selectedPaper ? selectedPaper.replace(/[^a-z0-9]/gi, '_').substring(0, 30) : 'Map';
+      link.download = `Interactive_Map_${safeName}.html`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(link.href);
+  };
+  const DownloadMenu = ({ chartRef, fileName, isCanvas, btnStyle, networkInstance }) => {
+    const handleSave = () => {
+        performDownload(chartRef, fileName, isCanvas, networkInstance);
+    };
+
+    return (
+        <button onClick={handleSave} style={btnStyle}>
+            {isCanvas ? 'Download PNG (Map)' : 'Download SVG (Vector)'}
+        </button>
+    );
+};
+
+useEffect(() => {
     if (!networkRef.current || !tableData.length) return; 
     
     let selectedIndex = -1;
@@ -237,96 +283,80 @@ const DataVisualization = ({ tableData, isDarkMode }) => {
     }
 
     if (selectedIndex === -1) return;
-
-    // 1. Calcola la similarità grezza (TF-IDF locale)
+    
     const rawScores = calculateSimilarity(tableData, selectedIndex);
+    const finalScores = rawScores.map(s => s >= 0.99 ? 1.0 : s);
 
-    // 2. Trova il punteggio massimo tra i vicini (escluso se stesso)
-    let maxScoreFound = 0;
-    rawScores.forEach((score, i) => {
-        if (i !== selectedIndex && score > maxScoreFound) {
-            maxScoreFound = score;
-        }
-    });
-
-    // Fattore di scala: se il massimo è 0.18, divideremo tutti per 0.18
-    // Se il massimo è troppo basso (< 0.01), evitiamo divisioni strane
-    const scalingFactor = maxScoreFound > 0.01 ? maxScoreFound : 1;
-
-    // 3. Calcola i punteggi "Boosted" (Relativi)
-    const boostedScores = rawScores.map(s => {
-        if (s >= 0.99) return 1; // Se stesso resta 1
-        
-        // Calcolo relativo: 0.09 su max 0.18 diventa 0.5
-        let relative = s / scalingFactor; 
-        
-        // Spinta visiva: Radice quadrata per alzare i medi (0.25 -> 0.5)
-        return Math.min(relative, 1.0); 
-    });
-
-    // Helper per il titolo del tooltip
-    const formatNodeTitle = (paper, relevantColumns, score, originalScore) => {
+    const formatNodeTitle = (paper, relevantColumns, score) => {
       const pmid = extractPMID(paper);
       const gse = extractGSE(paper);
       const keywords = relevantColumns.filter(key => parseInt(paper[key]) === 1).join(', ');
-      
-      // Mostra percentuale relativa e score grezzo
-      return `PMID: ${pmid}\nGSE: ${gse}\nMatch Score: ${(score * 100).toFixed(0)}% (Raw: ${originalScore.toFixed(3)})\nKeywords: ${keywords}`;
+      return `PMID: ${pmid}\nGSE: ${gse}\nSemantic Match: ${(score * 100).toFixed(1)}%\nKeywords: ${keywords}`;
     };
 
-    // 4. Crea i Nodi
-    const nodes = new DataSet(tableData.map((paper, index) => {
-        const boosted = boostedScores[index] || 0;
-        const raw = rawScores[index] || 0;
+    const visibleNodes = [];
+    const tempEdges = [];
+    const projectsList = []; 
 
-        // Nodo Selezionato (Rosso)
-        if (index === selectedIndex) {
-             return { 
-                 id: index, 
-                 label: `MAIN`, 
-                 title: formatNodeTitle(paper, relevantColumns, 1.0, 1.0), 
-                 color: { background: '#ff4136', border: '#ff1100' }, 
-                 x: 0, y: 0, size: 30 
-             };
+    tableData.forEach((paper, index) => {
+        const score = finalScores[index] || 0;
+        const isMain = (index === selectedIndex);
+
+        let bgColor = '#1f77b4'; let category = 'lowest';
+        if (score >= 0.85) { bgColor = '#808080'; category = 'high'; }
+        else if (score >= 0.65) { bgColor = '#FFD700'; category = 'medium'; }
+        else if (score >= 0.45) { bgColor = '#2ca02c'; category = 'low'; }
+
+        if (!isMain && !mapFilters[category]) return;
+
+        visibleNodes.push({
+            id: index,
+            label: isMain ? `MAIN` : `${index + 1}`,
+            title: formatNodeTitle(paper, relevantColumns, isMain ? 1.0 : score),
+            color: { background: isMain ? '#ff4136' : bgColor, border: isMain ? '#ff1100' : '#2B7CE9' },
+            x: isMain ? 0 : Math.cos((index / tableData.length) * 2 * Math.PI) * (score > 0.65 ? 150 : (score > 0.45 ? 250 : 400)),
+            y: isMain ? 0 : Math.sin((index / tableData.length) * 2 * Math.PI) * (score > 0.65 ? 150 : (score > 0.45 ? 250 : 400)),
+            size: isMain ? 30 : 15 + (score * 15)
+        });
+
+        if (!isMain && score >= 0.40) {
+            tempEdges.push({
+                id: index, from: selectedIndex, to: index, value: score,
+                color: score >= 0.85 ? '#808080' : (score >= 0.65 ? '#FFD700' : '#2ca02c'),
+                width: 1 + (score * 4)
+            });
+            
+            const gseText = extractGSE(paper);
+            const gseMatch = gseText.match(/GSE\d+/i); // Trova il codice esatto (es. GSE12345)
+            const gseUrl = gseMatch ? `https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=${gseMatch[0]}` : null;
+
+            let bpUrl = null;
+            const bpContent = String(paper['BioProject link'] || "");
+            const bpParsedDoc = new DOMParser().parseFromString(bpContent, "text/html");
+            const bpLinkTag = bpParsedDoc.querySelector('a');
+            if (bpLinkTag && bpLinkTag.href) {
+                bpUrl = bpLinkTag.href;
+            } else {
+                const bpText = bpParsedDoc.body.textContent.trim();
+                if (bpText.startsWith('http')) bpUrl = bpText;
+            }
+
+            projectsList.push({
+                pmid: extractPMID(paper),
+                gse: gseText,
+                gseUrl: gseUrl,
+                bpUrl: bpUrl,
+                match: (score * 100).toFixed(1) + '%',
+                color: bgColor
+            });
         }
+    });
 
-        // Colore basato sullo score relativo (Boosted)
-        let bgColor = '#1f77b4'; // Blu (Bassa somiglianza relativa)
-        if (boosted >= 0.94) bgColor = '#808080'; // Grigio (Altissimo - Come prima)
-        else if (boosted > 0.7) bgColor = '#FFD700'; // Verde (Alta somiglianza relativa)
-        else if (boosted > 0.4) bgColor ='#2ca02c'; // Giallo (Media)
-
-        // Distanza dal centro inversamente proporzionale alla somiglianza
-        const distance = boosted > 0.7 ? 150 : (boosted > 0.4 ? 250 : 400);
-        const angle = (index / tableData.length) * 2 * Math.PI;
-
-        return { 
-            id: index, 
-            label: `${index + 1}`, 
-            title: formatNodeTitle(paper, relevantColumns, boosted, raw), 
-            color: { background: bgColor, border: '#2B7CE9' }, 
-            x: Math.cos(angle) * distance, 
-            y: Math.sin(angle) * distance,
-            size: 15 + (boosted * 10) 
-        };
-    }));
-
-    // 5. Crea gli Archi
-    // Filtro più permissivo: mostriamo tutto ciò che ha almeno il 10% di somiglianza relativa
-    const edges = boostedScores.map((score, i) => {
-        if (i === selectedIndex || score < 0.1) return null; 
-        return { 
-            id: i, 
-            from: selectedIndex, 
-            to: i, 
-            value: score, 
-            // Colore arco coerente col nodo
-            color: score >= 0.94 ? '#808080' : (score > 0.7 ? '#FFD700' : (score > 0.4 ? '#2ca02c' : '#1f77b4')),
-            width: 1 + (score * 4) 
-        };
-    }).filter(e => e !== null);
+    const nodes = new DataSet(visibleNodes);
+    const edges = tempEdges;
+    setCurrentMapData({ nodes: visibleNodes, edges: tempEdges });
+    setSimilarProjectsList(projectsList.sort((a, b) => parseFloat(b.match) - parseFloat(a.match)));
     
-    // 6. Inizializza Vis Network
     if(visNetworkInstance.current) {
         visNetworkInstance.current.destroy();
     }
@@ -341,7 +371,7 @@ const DataVisualization = ({ tableData, isDarkMode }) => {
             barnesHut: { gravitationalConstant: -3000, springLength: 200 }
         } 
     }); 
-  }, [tableData, selectedPaper, isDarkMode]); // Aggiunto isDarkMode alle dipendenze
+  }, [tableData, selectedPaper, isDarkMode, mapFilters]);
 
   const COLORS = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf'];
   const chartData = Object.entries(statistics).map(([key, value]) => ({ name: key, max: value.max, avg: value.avg }));
@@ -365,7 +395,6 @@ const DataVisualization = ({ tableData, isDarkMode }) => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', backgroundColor: isDarkMode ? '#2365a9' : '#2365a9', color: isDarkMode ? '#000000' : '#ffffff', padding: '1.5rem' }}>
       
-      {/* Statistical Analysis */}
       <div style={{ padding: '1.5rem', border: `1px solid ${isDarkMode ? '#333' : '#e5e7eb'}`, borderRadius: '0.5rem', backgroundColor: isDarkMode ? '#000' : '#fff' }}>
         <h2 style={{ fontSize: '24px', fontWeight: '600', color: isDarkMode ? '#fff' : '#4a5568', marginBottom: '16px' }}>Statistical Analysis</h2>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem' }}>
@@ -379,7 +408,6 @@ const DataVisualization = ({ tableData, isDarkMode }) => {
         </div>
       </div>
 
-      {/* Bar Chart */}
       <div style={{ padding: '1.5rem', border: `1px solid ${isDarkMode ? '#333' : '#e5e7eb'}`, borderRadius: '0.5rem', backgroundColor: isDarkMode ? '#000' : '#fff' }}>
         <div style={headerStyle}>
             <h2 style={{ fontSize: '1.5rem', fontWeight: 600, color: isDarkMode ? '#fff' : '#000' }}>Distribution Analysis</h2>
@@ -397,66 +425,141 @@ const DataVisualization = ({ tableData, isDarkMode }) => {
           </ResponsiveContainer>
         </div>
       </div>
-
-      {/* Similarity Map WITH LEGEND */}
       <div style={{ padding: '1.5rem', border: `1px solid ${isDarkMode ? '#333' : '#e5e7eb'}`, borderRadius: '0.5rem', backgroundColor: isDarkMode ? '#333' : 'white' }}>
-          <h2 style={{ fontSize: '1.5rem', fontWeight: 600, marginBottom: '1rem', color: isDarkMode ? '#ffffff' : '#000000' }}>Similarity Map</h2>
           
-          <div style={{ marginBottom: '1rem' }}>
+          <div style={headerStyle}>
+              <h2 style={{ fontSize: '1.5rem', fontWeight: 600, margin: 0, color: isDarkMode ? '#ffffff' : '#000000' }}>Similarity Map</h2>
+              
+              <div style={{ display: 'flex', gap: '10px' }}>
+                  {/* NUOVO BOTTONE HTML INTERATTIVO */}
+                  <button 
+                      onClick={downloadInteractiveHTML}
+                      style={{ padding: '5px 10px', backgroundColor: '#8a2be2', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
+                      title="Download interactive map to explore offline"
+                  >
+                      Download HTML Map
+                  </button>
+
+                  {/* BOTTONE PNG CLASSICO */}
+                  <DownloadMenu 
+                      chartRef={networkRef} 
+                      fileName="Similarity_Map" 
+                      isCanvas={true} 
+                      btnStyle={{ backgroundColor: isDarkMode ? '#1e90ff' : '#0066cc', color: 'white', border: 'none', padding: '5px 10px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }} 
+                      networkInstance={visNetworkInstance} 
+                  />
+              </div>
+          </div>
+            
+          
+          
+          <div style={{ marginBottom: '1rem', marginTop: '1rem' }}>
               <label htmlFor="paper-select" style={{ marginRight: '0.5rem', color: isDarkMode ? '#ffffff' : '#000000' }}>Select a paper:</label>
               <select
                   id="paper-select"
                   value={selectedPaper || ''}
                   onChange={(e) => setSelectedPaper(e.target.value)}
                   style={{ 
-                      padding: '0.5rem', 
-                      color: isDarkMode ? '#ffffff' : '#000000', 
-                      backgroundColor: isDarkMode ? '#222222' : '#ffffff', 
-                      borderRadius: '4px', 
-                      position:'relative',
-                      maxWidth:'90%',
-                      border: `1px solid ${isDarkMode ? '#ffffff' : '#000000'}`
+                      padding: '0.5rem', color: isDarkMode ? '#ffffff' : '#000000', backgroundColor: isDarkMode ? '#222222' : '#ffffff', 
+                      borderRadius: '4px', position:'relative', maxWidth:'90%', border: `1px solid ${isDarkMode ? '#ffffff' : '#000000'}`
                   }}
               >
                   <option value="">-- Select --</option>
                   {tableData.map((paper, index) => (
                       <option key={index} value={paper['Title/PMID']} style={{backgroundColor:index % 2 === 0 ? '#f0f0f0' : '#e0e0e0'}}>
-                          {index + 1} - PMID/Title: {extractPMID(paper).slice(0, 150)}{extractPMID(paper).length > 150 ? '...' : ''}
+                          {index + 1} - {extractPMID(paper).slice(0, 150)}{extractPMID(paper).length > 150 ? '...' : ''}
                       </option>
                   ))}
               </select>
           </div>
 
-          {/* Graph Container */}
           <div style={{ height: '600px' }} ref={networkRef} />
 
-          {/* Legend */}
-          <div style={{ marginTop: '1rem', padding: '1rem', borderRadius: '8px', backgroundColor: isDarkMode ? '#222222' : '#f8f9fa' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 600, marginBottom: '0.5rem', color: isDarkMode ? '#ffffff' : '#000000' }}>Legend</h3>
-              <div style={{ display: 'flex', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <span style={{width: '20px',height: '20px',backgroundColor: '#ff1100', borderRadius: '50%',marginRight: '10px' }}></span>
-                  <span style={{ color: isDarkMode ? '#ffffff' : '#000000' }}>Selected</span>
+          <div style={{ marginTop: '20px', display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
+              <div style={{ flex: '1', minWidth: '300px', padding: '15px', backgroundColor: isDarkMode ? '#222' : '#f9f9f9', border: `1px solid ${isDarkMode ? '#444' : '#ccc'}`, borderRadius: '8px' }}>
+                  <h4 style={{ margin: '0 0 15px 0', color: isDarkMode ? '#fff' : '#000' }}>Filter Network Nodes</h4>
+                  <label style={{ display: 'flex', alignItems: 'center', marginBottom: '8px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={mapFilters.high} onChange={(e) => setMapFilters(prev => ({...prev, high: e.target.checked}))} /> 
+                      <span style={{ marginLeft: '8px', padding: '2px 8px', backgroundColor: '#808080', color: '#fff', borderRadius: '4px' }}>Grey (High Match or same paper with different GSE&gt; 85%)</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', marginBottom: '8px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={mapFilters.medium} onChange={(e) => setMapFilters(prev => ({...prev, medium: e.target.checked}))} /> 
+                      <span style={{ marginLeft: '8px', padding: '2px 8px', backgroundColor: '#FFD700', color: '#000', borderRadius: '4px' }}>Gold (Medium Match &gt; 65%)</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', marginBottom: '8px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={mapFilters.low} onChange={(e) => setMapFilters(prev => ({...prev, low: e.target.checked}))} /> 
+                      <span style={{ marginLeft: '8px', padding: '2px 8px', backgroundColor: '#2ca02c', color: '#fff', borderRadius: '4px' }}>Green (Low Match &gt; 45%)</span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={mapFilters.lowest} onChange={(e) => setMapFilters(prev => ({...prev, lowest: e.target.checked}))} /> 
+                      <span style={{ marginLeft: '8px', padding: '2px 8px', backgroundColor: '#1f77b4', color: '#fff', borderRadius: '4px' }}>Blue (Lowest Match &lt; 45%)</span>
+                  </label>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <span style={{ width: '20px', height: '20px', backgroundColor: '#808080', borderRadius: '50%', marginRight: '10px' }}></span>
-                  <span style={{ color: isDarkMode ? '#ffffff' : '#000000' }}>same paper (with different GSE) or extremely similar paper</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <span style={{ width: '20px', height: '20px', backgroundColor: '#FFD700', borderRadius: '50%', marginRight: '10px' }}></span>
-                  <span style={{ color: isDarkMode ? '#ffffff' : '#000000' }}>High similarity (&gt; 70%)</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <span style={{ width: '20px', height: '20px', backgroundColor: '#2ca02c', borderRadius: '50%', marginRight: '10px' }}></span>
-                  <span style={{ color: isDarkMode ? '#ffffff' : '#000000' }}>Medium similarity (30% - 70%)</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center' }}>
-                  <span style={{ width: '20px', height: '20px', backgroundColor: '#1f77b4', borderRadius: '50%', marginRight: '10px' }}></span>
-                  <span style={{ color: isDarkMode ? '#ffffff' : '#000000' }}>Low similarity (&lt; 30%)</span>
+              <div style={{ flex: '2', minWidth: '300px', padding: '15px', backgroundColor: isDarkMode ? '#222' : '#f9f9f9', border: `1px solid ${isDarkMode ? '#444' : '#ccc'}`, borderRadius: '8px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', flexWrap: 'wrap', gap: '10px' }}>
+                      <h4 style={{ margin: 0, color: isDarkMode ? '#fff' : '#000' }}>Similar NCBI Project IDs</h4>
+                      
+                      {/* Contenitore per i due bottoni */}
+                      <div style={{ display: 'flex', gap: '10px' }}>
+                          <button 
+                              onClick={() => {
+                                  const textList = similarProjectsList.map(p => `${p.gse} | ${p.pmid} | BioProject: ${p.bpUrl || 'N/A'} (Match: ${p.match})`).join('\n');
+                                  navigator.clipboard.writeText(textList);
+                                  alert('List copied to clipboard!');
+                              }}
+                              style={{ padding: '5px 10px', backgroundColor: isDarkMode ? '#1e90ff' : '#0066cc', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold' }}
+                          >
+                              Copy List
+                          </button>
+                          
+                          {/* NUOVO BOTTONE DOWNLOAD TABELLA */}
+                          <button 
+                              onClick={downloadSimilarProjectsCSV}
+                              style={{ padding: '5px 10px', backgroundColor: isDarkMode ? '#228b22' : '#4caf50', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '5px' }}
+                              title="Download list as CSV table"
+                          >
+                              ↓ Download Table
+                          </button>
+                      </div>
+                  </div>
+                  
+                  <div style={{ maxHeight: '120px', overflowY: 'auto', border: `1px solid ${isDarkMode ? '#555' : '#ddd'}`, padding: '10px', borderRadius: '4px', backgroundColor: isDarkMode ? '#111' : '#fff' }}>
+                      {similarProjectsList.length > 0 ? similarProjectsList.map((proj, idx) => (
+                          <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: `1px solid ${isDarkMode ? '#333' : '#eee'}` }}>
+                              
+                              <span style={{ fontSize: '13px', color: isDarkMode ? '#fff' : '#000', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                  
+                                  {proj.gseUrl ? (
+                                      <a href={proj.gseUrl} target="_blank" rel="noopener noreferrer" style={{ color: isDarkMode ? '#1e90ff' : '#0066cc', fontWeight: 'bold', textDecoration: 'none' }} onMouseEnter={(e) => e.target.style.textDecoration = 'underline'} onMouseLeave={(e) => e.target.style.textDecoration = 'none'}>
+                                          {proj.gse}
+                                      </a>
+                                  ) : (
+                                      <strong>{proj.gse}</strong>
+                                  )}
+                                  
+                                  <span style={{ color: isDarkMode ? '#aaa' : '#666' }}>|</span> 
+                                  <span>{proj.pmid}</span>
+                                  
+                                  {proj.bpUrl && proj.bpUrl !== "Not found" && (
+                                      <>
+                                          <span style={{ color: isDarkMode ? '#aaa' : '#666' }}>|</span>
+                                          <a href={proj.bpUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: '11px', color: '#fff', backgroundColor: '#e85d04', padding: '2px 6px', borderRadius: '4px', textDecoration: 'none', fontWeight: 'bold', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }}>
+                                              BioProject ↗
+                                          </a>
+                                      </>
+                                  )}
+                              </span>
+
+                              <span style={{ fontSize: '12px', fontWeight: 'bold', color: proj.color }}>{proj.match}</span>
+                          </div>
+                      )) : (
+                          <span style={{ fontSize: '13px', fontStyle: 'italic', color: '#888' }}>No connected projects visible. Try adjusting the filters.</span>
+                      )}
+                  </div>
               </div>
           </div>
       </div>
 
-      {/* Pie Chart */}
       <div style={{ padding: '1.5rem', border: `1px solid ${isDarkMode ? '#333' : '#e5e7eb'}`, borderRadius: '0.5rem', backgroundColor: isDarkMode ? '#333' : 'white' }}>
         <div style={headerStyle}>
              <h2 style={{ fontSize: '1.5rem', fontWeight: 600, color: isDarkMode ? '#fff' : '#000' }}>Keyword Distribution</h2>
@@ -474,7 +577,6 @@ const DataVisualization = ({ tableData, isDarkMode }) => {
         </div>
       </div>
 
-      {/* Line Chart */}
       <div style={{ padding: '1.5rem', border: `1px solid ${isDarkMode ? '#333' : '#e5e7eb'}`, borderRadius: '0.5rem', backgroundColor: isDarkMode ? '#333' : 'white' }}>
           <div style={headerStyle}>
             <h2 style={{ fontSize: '1.5rem', fontWeight: 600, color: isDarkMode ? '#fff' : '#000' }}>Keyword Trend</h2>
@@ -510,12 +612,20 @@ const DataVisualization = ({ tableData, isDarkMode }) => {
   );
 };
 
-// --- COMPONENTE PRINCIPALE ---
 
 function Analysis() {
   const location = useLocation();
+  const getColumnLetter = (index) => {
+    let letter = '';
+    let temp = index;
+    while (temp >= 0) {
+      letter = String.fromCharCode((temp % 26) + 65) + letter;
+      temp = Math.floor(temp / 26) - 1;
+    }
+    return letter;
+  };
   const navigate = useNavigate();
-  const { tableHTML, isDarkMode } = location.state || {};
+  const { tableHTML, rawData, isDarkMode } = location.state || {}; 
   const [showRelInfo, setShowRelInfo] = useState(false);
   
   const parseTableHTML = (html) => {
@@ -530,8 +640,11 @@ function Analysis() {
       return rowData;
     });
   };
-
-  const initialTableData = tableHTML ? parseTableHTML(tableHTML) : [];
+  const parsedHTMLData = tableHTML ? parseTableHTML(tableHTML) : [];
+  const initialTableData = parsedHTMLData.map((row, index) => ({
+      ...row,
+      Vector: (rawData && rawData[index] && rawData[index].Vector) ? rawData[index].Vector : "[]"
+  }));  
   const [tableData, setTableData] = useState(initialTableData);
   const [filters, setFilters] = useState({});
   const [openFilter, setOpenFilter] = useState(null);
@@ -539,8 +652,6 @@ function Analysis() {
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'ascending' });
   const [filterSearchTerm, setFilterSearchTerm] = useState('');
   const [showStatistics, setShowStatistics] = useState(false);
-
-  // --- ESTRAZIONE AGGRESSIVA SOLO NUMERI ---
   const cleanRelevance = (content) => {
     const cleanContent = content.replace(/<[^>]*>?/gm, ''); 
     const match = cleanContent.match(/^[\d\.]+/); 
@@ -567,7 +678,6 @@ function Analysis() {
   const getCleanValuesForColumn = (columnName) => {
     const uniqueValues = new Set();
     tableData.forEach((row) => {
-      // Se Relevance, pulisco PRIMA di aggiungere al filtro
       if(columnName.includes('Relevance')) {
          uniqueValues.add(cleanRelevance(row[columnName]));
       } else {
@@ -595,7 +705,6 @@ function Analysis() {
         const filterValues = filters[col];
         if (!filterValues || !filterValues.length) return true;
         let cellText = parser.parseFromString(row[col], 'text/html').body.textContent.trim();
-        // IMPORTANTE: Anche qui pulisco il valore della cella per il confronto
         if (col.includes('Relevance')) cellText = cleanRelevance(row[col]);
         return filterValues.includes(cellText);
       })
@@ -613,6 +722,7 @@ function Analysis() {
     tableData.forEach((row) => {
       const rowData = [];
       wsData[0].forEach((header) => {
+        if (header === 'Vector') return;
         if(header.includes('Relevance')) rowData.push(cleanRelevance(row[header]));
         else {
             const doc = new DOMParser().parseFromString(row[header], 'text/html');
@@ -631,7 +741,7 @@ function Analysis() {
   };
 
   const exportToCSV = () => {
-    const headers = Object.keys(tableData[0] || {});
+    const headers = Object.keys(tableData[0] || {}).filter(h => h !== 'Vector');
     const csvContent = [headers.join(','), ...tableData.map((row) => headers.map((header) => {
             if(header.includes('Relevance')) return `"${cleanRelevance(row[header])}"`;
             const doc = new DOMParser().parseFromString(row[header], 'text/html');
@@ -663,7 +773,21 @@ function Analysis() {
       
       <div style={{ overflowX: 'auto', overflowY: 'scroll', maxHeight: '80vh', marginTop: '20px' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', height:'90%' }}>
-          <thead>
+        <thead style={{ position: 'sticky', top: 0, zIndex: 15, backgroundColor: isDarkMode ? '#333' : '#f5f5f5' }}>
+            <tr>
+              <th rowSpan="3" style={{ position: 'sticky', left: 0, top: 0, zIndex: 20, width: '40px', textAlign: 'center', background: isDarkMode ? '#1e90ff' : '#0066cc', border: '1px solid #ccc', color: '#ffffff', fontSize: '14px' }}> </th>
+              
+              {/* Generazione delle lettere A, B, C... */}
+              {Object.keys(initialTableData[0] || {}).map((columnName, colIndex) => {
+                if (columnName === 'Vector') return null;
+                return (
+                  <th key={`letter-${colIndex}`} style={{ textAlign: 'center', background: isDarkMode ? '#1e90ff' : '#0066cc', color: '#ffffff', border: '1px solid #ccc', padding: '6px', fontSize: '18px', fontWeight: 'bold' }}>
+                    {getColumnLetter(colIndex)}
+                  </th>
+                );
+              })}
+            </tr>
+
             <tr>
               <th colSpan="3" style={{ textAlign: 'center', background: isDarkMode ? '#333' : '#f5f5f5', border: '1px solid #ccc', paddingBottom: '10px' }}>Article Info</th>
               <th colSpan="6" style={{ textAlign: 'center', background: isDarkMode ? '#333' : '#f5f5f5', border: '1px solid #ccc', paddingBottom: '10px' }}>Procedure Info & Summary</th>
@@ -671,16 +795,48 @@ function Analysis() {
               <th colSpan="6" style={{ textAlign: 'center', background: isDarkMode ? '#333' : '#f5f5f5', border: '1px solid #ccc', paddingBottom: '20px' }}>First 3 Samples and Info</th>
               <th colSpan={Object.keys(initialTableData[0] || {}).length - 22} style={{ textAlign: 'center', background: isDarkMode ? '#333' : '#f5f5f5', border: '1px solid #ccc', paddingBottom: '10px' }}>MeSH Term in Articles and Keywords</th>
             </tr>
+            
             <tr>
-              {Object.keys(initialTableData[0] || {}).map((columnName) => (
-                <th key={columnName} style={{ position: 'sticky', top: 0, padding: '10px', cursor: 'pointer', zIndex: 1, border: '1px solid black', background:isDarkMode ? '#333' : '#f5f5f5' }} onClick={() => { setOpenFilter((prevOpen) => (prevOpen === columnName ? null : columnName)); setFilterSearchTerm(''); }}>
-                 <div style={{display:'flex', alignItems:'center', justifyContent:'center', width:'100%'}}>
-                      <span>{columnName}</span>
-                      {columnName.includes('Relevance') && (
-                        <div onClick={(e) => { e.stopPropagation(); setShowRelInfo(true); }} style={{ display:'flex', alignItems:'center', justifyContent:'center', marginLeft: '8px', borderRadius: '50%', border: '1px solid #3182ce', background: '#3182ce', color: 'white', width: '18px', height: '18px', flexShrink: 0, fontSize: '11px', cursor: 'pointer', fontWeight:'bold', zIndex: 5 }}>?</div>
-                      )}
-                      <button onClick={(e) => { e.stopPropagation(); setOpenFilter((prevOpen) => (prevOpen === columnName ? null : columnName)); setFilterSearchTerm(''); }} style={{ background: 'none', border: 'none', cursor: 'pointer', marginLeft: '8px', fontSize: '12px' }}>▼</button>
-                  </div>
+              {Object.keys(initialTableData[0] || {}).map((columnName) => {
+                if (columnName === 'Vector') return null; 
+
+                return (
+                  <th key={columnName} style={{ padding: '10px', cursor: 'default', border: '1px solid black', background:isDarkMode ? '#333' : '#f5f5f5' }}>
+                    <div style={{display:'flex', flexDirection: 'column', alignItems:'center', justifyContent:'center', width:'100%'}}>
+                      <div style={{display:'flex', alignItems:'center', gap: '6px'}}>
+                        <span>{columnName}</span>
+                        
+                        {columnName.includes('Relevance') && (
+                          <div onClick={(e) => { e.stopPropagation(); setShowRelInfo(true); }} style={{ display:'flex', alignItems:'center', justifyContent:'center', borderRadius: '50%', border: '1px solid #3182ce', background: '#3182ce', color: 'white', width: '18px', height: '18px', flexShrink: 0, fontSize: '11px', cursor: 'pointer', fontWeight:'bold', zIndex: 5 }}>?</div>
+                        )}
+                        
+                        <button onClick={(e) => { e.stopPropagation(); setOpenFilter((prevOpen) => (prevOpen === columnName ? null : columnName)); setFilterSearchTerm(''); }} title="Filter values" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '12px', padding: '0' }}>
+                          ▼
+                        </button>
+                      </div>
+
+                      <button 
+                        onClick={(e) => { e.stopPropagation(); handleSort(columnName); }} 
+                        title="Order by this column"
+                        style={{ 
+                          backgroundColor: isDarkMode ? '#1e90ff' : '#0066cc',
+                          color: '#fff',
+                          border: 'none', 
+                          borderRadius: '4px',
+                          padding: '4px 8px',
+                          marginTop: '8px',
+                          cursor: 'pointer', 
+                          fontSize: '11px', 
+                          fontWeight: 'bold',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          boxShadow: '0 2px 4px rgba(0,0,0,0.1)'
+                        }}
+                      >
+                        Order {sortConfig.key === columnName ? (sortConfig.direction === 'ascending' ? '↑' : '↓') : '↕'}
+                      </button>
+                    </div>
                   {columnName === 'Summary' && ( <button onClick={(e) => { e.stopPropagation(); toggleAllSummaries(); }} style={{ backgroundColor: '#1e90ff', color: '#ffffff', padding: '5px 10px', border: 'none', borderRadius: '4px', cursor: 'pointer', marginTop: '10px', fontSize: '10px', width: '100%', maxWidth: '100px' }}>{expandedSummaries.size === sortedData.length ? 'Reduce All' : 'Show All'}</button> )}
                   {openFilter === columnName && (
                     <div style={{ position: 'absolute', top: '100%', left: 0, display: 'flex', gap: '10px', zIndex: 10 }} onClick={(e) => e.stopPropagation()}>
@@ -705,19 +861,28 @@ function Analysis() {
                       </div>
                     </div>
                   )}
-                </th>
-              ))}
+                  </th>
+                );
+              })} 
             </tr>
           </thead>
           <tbody>
             {sortedData.map((row, rowIndex) => (
               <tr key={rowIndex}>
+                
+                <td style={{ position: 'sticky', left: 0, zIndex: 5, background: isDarkMode ? '#1e90ff' : '#0066cc', border: '1px solid #ccc', textAlign: 'center', fontWeight: 'bold', color: '#ffffff', fontSize: '18px' }}>
+                  {rowIndex + 1}
+                </td>
+
                 {Object.entries(row).map(([columnName, cellContent], cellIndex) => {
-                  // RIMOSSO IL BLOCCO "IF RELEVANCE" QUI, COSI' MOSTRA TUTTO
+                  if (columnName === 'Vector') return null;
                   if (columnName === 'Summary') {
-                    const cleanSummary = cellContent.replace(/<button.*?<\/button>/g, '').trim();
+                    let cleanSummary = cellContent.replace(/<button.*?<\/button>/g, '').trim();
+                    if (cleanSummary === '0') {
+                      cleanSummary = 'No summary available or Summary related to a SuperSeries'; 
+                    }
                     const isExpanded = expandedSummaries.has(rowIndex);
-                    return (<td key={cellIndex} style={{ padding: '10px', border: '1px solid #ccc' }}><div><span dangerouslySetInnerHTML={{ __html: isExpanded ? cleanSummary : `${cleanSummary.slice(0, 100)}...` }} />{cleanSummary.length > 100 && (<button onClick={() => toggleSummaryExpand(rowIndex)} style={{ marginLeft: '10px', backgroundColor: isDarkMode ? '#1e90ff' : '#0066cc', color: '#ffffff', padding: '5px 10px', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>{isExpanded ? 'Show Less' : 'Show More'}</button>)}</div></td>);
+                    return (<td key={cellIndex} style={{ padding: '10px', border: '1px solid #ccc' }}><div><span dangerouslySetInnerHTML={{ __html: isExpanded ? cleanSummary : `${cleanSummary.slice(0, 100)}...` }} />{cleanSummary.length > 100 && (<button onClick={() => toggleSummaryExpand(rowIndex)} style={{ marginLeft: '10px', backgroundColor: isDarkMode ? '#1e90ff' : '#0066cc', color: '#ffffff', padding: '5px 10px', border: 'none', borderRadius: '4px', cursor: 'pointer' }}>{isExpanded ? 'Show Less' : 'Show More'}</button>)}</div></td>);                  
                   }
                   return <td key={cellIndex} style={{ padding: '10px', border: '1px solid #ccc' }} dangerouslySetInnerHTML={{ __html: cellContent }} />;
                 })}

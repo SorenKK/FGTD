@@ -14,7 +14,7 @@ const ProcessingPage = () => {
   const lastLogRef = useRef(null);
   const hasFiredRef = useRef(false); // evita doppia chiamata in StrictMode
 
-  const SECONDS_PER_PAGE = 59;
+  const SECONDS_PER_PAGE = 75;
   const UPDATE_INTERVAL = 6.2;
   const totalTimeInSeconds = totalPages * SECONDS_PER_PAGE;
   const totalSteps = Math.ceil(totalTimeInSeconds / UPDATE_INTERVAL);

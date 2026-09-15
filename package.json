@@ -40,6 +40,10 @@
       {
         "from": "backend/Backend-x86_64.AppImage",
         "to": "backend/Backend-x86_64.AppImage"
+      },
+      {
+        "from": "backend/vendor",
+        "to": "backend/vendor"
       }
     ],
     "linux": {
@@ -51,6 +55,19 @@
       "maintainer": "Francesco Orilio <francesco98.orilio@gmail.com>",
       "executableName": "fgtd",
       "icon": "assets/icons"
+    },
+    "deb": {
+      "depends": [
+        "libnss3",
+        "libgbm1",
+        "libatk-bridge2.0-0",
+        "libxkbcommon0",
+        "libxdamage1",
+        "libxrandr2",
+        "libpango-1.0-0",
+        "libcairo2",
+        "libatspi2.0-0"
+      ]
     },
     "win": {
       "target": "nsis"

@@ -114,7 +114,7 @@ function SearchResultsPage() {
       const tableHTML = tableClone.outerHTML;
       // --- FINE PULIZIA HTML ---
 
-      navigate('/analysis', { state: { tableHTML, isDarkMode } });
+      navigate('/analysis', { state: { tableHTML, rawData: results.dataframe, isDarkMode } });
     }, 100); // Leggero incremento del timeout per sicurezza rendering
   };
 
@@ -134,7 +134,7 @@ function SearchResultsPage() {
   ];
 
   const allColumns = Object.keys(results.dataframe[0] || {});
-  const dynamicColumns = allColumns.filter((col) => !FIXED_COLUMNS.includes(col));
+  const dynamicColumns = allColumns.filter((col) => !FIXED_COLUMNS.includes(col) && col !== 'Vector');
   const uniqueColumns = [...FIXED_COLUMNS];
   const addedSamples = new Set();
 
@@ -155,12 +155,18 @@ function SearchResultsPage() {
 
   const ORDERED_COLUMNS = uniqueColumns;
 
-  // --- HELPERS ---
-  const truncateText = (text = '', maxLength = 80) => {
-    if (text.length <= maxLength) return text;
-    return text.slice(0, maxLength) + '...';
+// --- HELPERS ---
+  const truncateText = (text, maxLength = 80) => {
+    // 1. Se il testo è vuoto, null o undefined, restituiamo stringa vuota
+    if (text === null || text === undefined) return '';
+    
+    // 2. FORZIAMO la conversione in stringa (salva il codice se arriva un numero come 0 o 1)
+    const strText = String(text);
+    
+    // 3. Ora possiamo usare .length e .slice in totale sicurezza
+    if (strText.length <= maxLength) return strText;
+    return strText.slice(0, maxLength) + '...';
   };
-
   const toggleSummaryExpand = (rowIndex) => {
     setExpandedSummaries((prev) => {
       const newSet = new Set(prev);
