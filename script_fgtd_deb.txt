@@ -1,2 +1,0 @@
-sudo dpkg -i fgtd_1.0.0_amd64.deb
-sudo apt remove fgtd
