@@ -31,3 +31,11 @@ backend/vendor/
 /backend/backend[0-9]*.spec
 /backend/requirements[0-9]*.txt
 /frontend/src/components/*[0-9].js
+/frontend/src/components/mesh[0-9]*.json
+/docs/*_backup.md
+
+
+# Output delle run locali: export della ricerca e tabella dei punteggi. Si rigenerano
+# lanciando una ricerca, non vanno versionati.
+/df_scores.csv
+/*_gse_Filt_analysis_*.xlsx

@@ -504,9 +504,21 @@ const SearchForm = () => {
         const currentTerm = terms[terms.length - 1].trim().toLowerCase();
 
         if (currentTerm.length > 1) {
-            const filteredSuggestions = meshData.filter(term =>
-                term.toLowerCase().startsWith(currentTerm)
-            ).slice(0, 50);
+            // Prima i termini che iniziano con quanto digitato, poi quelli che lo
+            // contengono: molti descrittori sono invertiti ("Neoplasms, Breast"),
+            // quindi il solo prefisso li nasconderebbe.
+            const prefix = [];
+            const contains = [];
+            for (const term of meshData) {
+                const lower = term.toLowerCase();
+                if (lower.startsWith(currentTerm)) {
+                    prefix.push(term);
+                } else if (contains.length < 50 && lower.includes(currentTerm)) {
+                    contains.push(term);
+                }
+                if (prefix.length >= 50) break;
+            }
+            const filteredSuggestions = prefix.concat(contains).slice(0, 50);
 
             setSuggestions(filteredSuggestions);
             setShowSuggestions(true);

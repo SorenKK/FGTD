@@ -823,12 +823,28 @@ def fetch_medline_record(pmid):
     return record
 
 
+def normalize_mesh_heading(heading):
+    """Riduce una voce MH di Medline al solo descrittore.
+
+    PubMed non annota il descrittore nudo: lo annota con i qualificatori e con
+    un asterisco sul concetto principale, e i qualificatori cambiano da un
+    articolo all'altro. Per esempio:
+        "Breast Neoplasms/genetics/*pathology" -> "Breast Neoplasms"
+        "*Drug Resistance, Neoplasm"           -> "Drug Resistance, Neoplasm"
+    Nessun descrittore MeSH contiene '/', quindi lo split e' sicuro.
+    """
+    return heading.split('/')[0].lstrip('*').strip()
+
+
 def fetch_mesh_terms(pmid, max_retries=1):
     record = fetch_medline_record(pmid)
     if record is None:
         return f"Error fetching MeSH terms for PMID {pmid}"
 
-    mesh_terms = [term.strip() for term in record.get("MH", [])]
+    mesh_terms = [normalize_mesh_heading(term) for term in record.get("MH", [])]
+    # Rimuove i duplicati mantenendo l'ordine: due voci MH diverse possono
+    # ridursi allo stesso descrittore una volta tolti i qualificatori.
+    mesh_terms = list(dict.fromkeys(t for t in mesh_terms if t))
     if not mesh_terms:
         return "No MeSH terms found"
     return mesh_terms
@@ -1855,11 +1871,16 @@ def process_data(query, email, num_pages1=2, keyword1="tumor,bladder", m_s="Red,
                     #logging.info(f"MeSH terms successfully retrieved for PMID {pmdi1}")
                     logging.info(f"MeSH terms for PMID {pmdi1}: {mesh_terms}")
 
+                    # Confronto senza distinzione di maiuscole: l'utente copia i
+                    # termini dal sito NLM o dal menu a tendina, ma puo' anche
+                    # digitarli a mano.
+                    mesh_columns = {str(col).strip().lower(): col for col in df.columns}
                     for mesh_term in mesh_terms:
-                        if mesh_term in df.columns:
+                        column = mesh_columns.get(mesh_term.lower())
+                        if column is not None:
                             matching_rows = df.loc[df['Title/PMID'].str.contains(pmdi1)]
                             if not matching_rows.empty:
-                                df.loc[df['Title/PMID'].str.contains(pmdi1), mesh_term] = 1
+                                df.loc[df['Title/PMID'].str.contains(pmdi1), column] = 1
                             else:
                                 logging.warning(f"No row found")
 
