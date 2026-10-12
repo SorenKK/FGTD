@@ -1585,6 +1585,10 @@ def extract_study_type(page_source):
     
     return None
     
+def geo_ftp_folder(gse):
+    """Cartella FTP di GEO: le ultime tre cifre dell'accession diventano 'nnn'."""
+    return gse[:-3] + "nnn" if len(gse) > 6 else "GSEnnn"
+
 def process_data(query, email, num_pages1=2, keyword1="tumor,bladder", m_s="Red,Brown", file_type="excel", mode="normal", generate_file=True,remove=True,filters=None,api_key=None):
     print(f"query: {query}")
     print(f"email: {email}")
@@ -1806,9 +1810,9 @@ def process_data(query, email, num_pages1=2, keyword1="tumor,bladder", m_s="Red,
                     citation_count = fetch_citation_count(pmdi1)
                 title_pmid= extract_PMID_tile(pmdi1) if found_pmdi and pmdi1 else "Not found"
                 pmid_link=f"https://pubmed.ncbi.nlm.nih.gov/{pmdi1} / {title_pmid}"
-                series_matrix_link= f"https://ftp.ncbi.nlm.nih.gov/geo/series/GSE{gse[3:6]}nnn/{gse}/matrix/"
-                SOFT_link= f"https://ftp.ncbi.nlm.nih.gov/geo/series/GSE{gse[3:6]}nnn/{gse}/soft/"
-                mini_link = f"https://ftp.ncbi.nlm.nih.gov/geo/series/GSE{gse[3:6]}nnn/{gse}/miniml/"
+                series_matrix_link= f"https://ftp.ncbi.nlm.nih.gov/geo/series/{geo_ftp_folder(gse)}/{gse}/matrix/"
+                SOFT_link= f"https://ftp.ncbi.nlm.nih.gov/geo/series/{geo_ftp_folder(gse)}/{gse}/soft/"
+                mini_link = f"https://ftp.ncbi.nlm.nih.gov/geo/series/{geo_ftp_folder(gse)}/{gse}/miniml/"
                 try:
                     page_source = driver.page_source
                     geo2r_link = extract_geo2r(page_source, gse)
@@ -1999,9 +2003,9 @@ def process_data(query, email, num_pages1=2, keyword1="tumor,bladder", m_s="Red,
                     geo2r_link = "Not found"
                     logging.error(f"Error extracting GEO2R for GSE {gse}")
 
-                series_matrix_link = f"https://ftp.ncbi.nlm.nih.gov/geo/series/GSE{gse[3:6]}nnn/{gse}/matrix/"
-                soft_link = f"https://ftp.ncbi.nlm.nih.gov/geo/series/GSE{gse[3:6]}nnn/{gse}/soft/"
-                mini_link = f"https://ftp.ncbi.nlm.nih.gov/geo/series/GSE{gse[3:6]}nnn/{gse}/miniml/"
+                series_matrix_link = f"https://ftp.ncbi.nlm.nih.gov/geo/series/{geo_ftp_folder(gse)}/{gse}/matrix/"
+                soft_link = f"https://ftp.ncbi.nlm.nih.gov/geo/series/{geo_ftp_folder(gse)}/{gse}/soft/"
+                mini_link = f"https://ftp.ncbi.nlm.nih.gov/geo/series/{geo_ftp_folder(gse)}/{gse}/miniml/"
                 
                 try:
                     sra_selector_link = extract_sra_run_selector_link(page_source)

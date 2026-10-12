@@ -28,6 +28,7 @@ backend/vendor/
 /.gitignore[0-9]*
 /backend/app[0-9]*.py
 /backend/scraper[0-9]*.py
+/backend/scraper_pre_*.py
 /backend/backend[0-9]*.spec
 /backend/requirements[0-9]*.txt
 /frontend/src/components/*[0-9].js
