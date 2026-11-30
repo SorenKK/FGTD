@@ -296,6 +296,8 @@ Below a representation of the displayed Reference score:
 
 <img width="3705" height="1287" alt="Screenshot 2026-04-15 115815" src="https://github.com/user-attachments/assets/1bfc1da8-fd97-497e-8250-a4a4d9b8cb49" />
 
+![image](https://github.com/user-attachments/assets/58c10255-f0ce-4862-a881-af613ad1aa19)
+
 ---
 
 # How to cite
@@ -333,11 +335,4 @@ Orilio F, Turdo A, Angeloro F, Nigita G, Stassi G, Todaro M, Di Bella S. FGTD: F
 ```
 
 The same information is available from the **"Cite this repository"** button on the right of this page (file `CITATION.cff`).
-
-
-
-
-![image](https://github.com/user-attachments/assets/58c10255-f0ce-4862-a881-af613ad1aa19)
-
-
 
