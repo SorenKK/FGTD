@@ -296,6 +296,46 @@ Below a representation of the displayed Reference score:
 
 <img width="3705" height="1287" alt="Screenshot 2026-04-15 115815" src="https://github.com/user-attachments/assets/1bfc1da8-fd97-497e-8250-a4a4d9b8cb49" />
 
+---
+
+# How to cite
+
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20731387.svg)](https://doi.org/10.5281/zenodo.20731387)
+
+If you use FGTD, or software derived from it, please cite both the article and the software archive:
+
+**Article (preprint, not yet peer reviewed)**
+
+Orilio F, Turdo A, Angeloro F, Nigita G, Verona F, Stassi G, Todaro M, Di Bella S. FGTD: a desktop application for GEO dataset discovery with sample-level metadata extraction and local semantic relevance scoring. *Research Square* (2026). https://doi.org/10.21203/rs.3.rs-11430565/v1
+
+**Software**
+
+Orilio F, Turdo A, Angeloro F, Nigita G, Stassi G, Todaro M, Di Bella S. FGTD: From GEO To Dataset, version 1.0.0. *Zenodo* (2026). https://doi.org/10.5281/zenodo.23472013
+
+```bibtex
+@article{orilio2026fgtd,
+  title   = {FGTD: a desktop application for GEO dataset discovery with sample-level metadata extraction and local semantic relevance scoring},
+  author  = {Orilio, Francesco and Turdo, Alice and Angeloro, Francesca and Nigita, Giovanni and Verona, Francesco and Stassi, Giorgio and Todaro, Matilde and Di Bella, Sebastiano},
+  journal = {Research Square},
+  year    = {2026},
+  note    = {Preprint},
+  doi     = {10.21203/rs.3.rs-11430565/v1}
+}
+
+@software{orilio2026fgtd_software,
+  title   = {FGTD: From GEO To Dataset},
+  author  = {Orilio, Francesco and Turdo, Alice and Angeloro, Francesca and Nigita, Giovanni and Stassi, Giorgio and Todaro, Matilde and Di Bella, Sebastiano},
+  version = {1.0.0},
+  year    = {2026},
+  publisher = {Zenodo},
+  doi     = {10.5281/zenodo.23472013}
+}
+```
+
+The same information is available from the **"Cite this repository"** button on the right of this page (file `CITATION.cff`).
+
+
+
 
 ![image](https://github.com/user-attachments/assets/58c10255-f0ce-4862-a881-af613ad1aa19)
 
